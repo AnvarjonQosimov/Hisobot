@@ -1575,6 +1575,7 @@
     line-height: 1;
     rotate: -90deg;
     margin-right: -10px;
+    cursor: pointer;
 }
 
 .right-panel-close-btn {
@@ -1686,6 +1687,10 @@
 
 .QurilishXarajatlari.expanded .project-list-container{
     display: flex;
+}
+
+.QurilishXarajatlari.expanded{
+    min-height: 250px;
 }
 
 .project-list-container {
