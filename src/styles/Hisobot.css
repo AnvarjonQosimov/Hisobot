@@ -1410,6 +1410,10 @@
     color: #ffadad;
 }
 
+.balance-transaction-type.update {
+    color: #93c5fd;
+}
+
 .balance-transaction-date {
     color: rgba(204, 194, 255, 0.62);
     font-size: 12px;

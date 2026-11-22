@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import "../styles/Hisobot.css";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
@@ -555,11 +555,17 @@ function Hisobot() {
     return formatModeAmount(getTotalInMode(remainingSum, remainingDollar), currencyDisplayMode);
   };
 
-  const getBalanceTransactionEffect = (transaction) => ({
-    [transaction.currency]: (parseFloat(transaction.amount) || 0) * (transaction.type === "subtract" ? -1 : 1),
-  });
+  const getBalanceTransactionEffect = (transaction) => {
+    if (transaction.type === "update") {
+      return { sum: 0, dollar: 0, all: 0 };
+    }
+    return {
+      [transaction.currency]: (parseFloat(transaction.amount) || 0) * (transaction.type === "subtract" ? -1 : 1),
+    };
+  };
 
   const adjustBalanceForTransaction = (transaction, multiplier) => {
+    if (transaction.type === "update") return;
     const effect = getBalanceTransactionEffect(transaction);
     updateScopedInitialBalance((prev) => ({
       ...prev,
@@ -574,12 +580,29 @@ function Hisobot() {
   const getLastBalanceTransaction = () =>
     [...activeBalanceTransactions].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
 
-  const formatBalanceTransaction = (transaction) =>
-    `${transaction.type === "subtract" ? "−" : "+"}${parseFloat(transaction.amount || 0).toLocaleString()} ${transaction.currency === "sum" ? t("som") : "$"}`;
+  const formatBalanceTransaction = (transaction) => {
+    if (!transaction) return "0";
+    const amount = parseFloat(transaction.amount || 0);
+    if (transaction.type === "update") {
+      if (amount === 0) {
+        if (transaction.currency === "all") return "0";
+        return `0 ${transaction.currency === "sum" ? t("som") : "$"}`;
+      }
+      if (transaction.currency === "all") {
+        if (currencyDisplayMode === "combined") {
+          return `${amount.toLocaleString()} ${t("som")} / ${amount.toLocaleString()} $`;
+        }
+        return formatModeAmount(getTotalInMode(amount, amount), currencyDisplayMode);
+      }
+      return `${amount.toLocaleString()} ${transaction.currency === "sum" ? t("som") : "$"}`;
+    }
+    const prefix = transaction.type === "subtract" ? "−" : "+";
+    return `${prefix}${amount.toLocaleString()} ${transaction.currency === "sum" ? t("som") : "$"}`;
+  };
 
   const getLastBalanceTransactionDisplay = () => {
     const lastTransaction = getLastBalanceTransaction();
-    return lastTransaction ? formatBalanceTransaction(lastTransaction) : "—";
+    return lastTransaction ? formatBalanceTransaction(lastTransaction) : "0";
   };
 
   const getHighestSalaryDisplay = () => {
@@ -1778,6 +1801,18 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     if (!Number.isFinite(newAmount) || newAmount < 0) return;
     saveForUndo(); // Save state before balance reset
 
+    const nowIso = new Date().toISOString();
+    updateScopedBalanceTransactions((prev) => [
+      {
+        id: Date.now(),
+        type: "update",
+        amount: newAmount,
+        currency: balanceCurrency,
+        createdAt: nowIso,
+      },
+      ...prev,
+    ]);
+
     const calculateExpenses = (curr) => {
       return currentWorkers.reduce((acc, worker) => {
         if (worker.currencyToReceive !== curr) {
@@ -2554,13 +2589,13 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                                 🔄
                               </button>
 
-                              <button
+                              {/* <button
                                 className="addnewproject"
                                 onClick={(e) => handleNewProject(e, worker.id)}
                                 title={t("yangi_loyiha")}
                               >
                                 <img src={NewProject} alt="NewProject" />
-                              </button>
+                              </button> */}
 
                               <button
                                 className="history-toggle-btn"
@@ -3488,12 +3523,18 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 .map((transaction) => {
                   const wasEdited = transaction.originalAmount !== undefined &&
                     (Number(transaction.originalAmount) !== Number(transaction.amount) || transaction.originalCurrency !== transaction.currency);
-                  const originalDisplay = `${transaction.type === "subtract" ? "−" : "+"}${parseFloat(transaction.originalAmount || 0).toLocaleString()} ${transaction.originalCurrency === "sum" ? t("som") : "$"}`;
+                  const originalDisplay = transaction.type === "update"
+                    ? formatBalanceTransaction({ ...transaction, amount: transaction.originalAmount, currency: transaction.originalCurrency })
+                    : `${transaction.type === "subtract" ? "−" : "+"}${parseFloat(transaction.originalAmount || 0).toLocaleString()} ${transaction.originalCurrency === "sum" ? t("som") : "$"}`;
                   return (
                     <div className="balance-history-item" key={transaction.id}>
                       <div className="balance-history-item-main">
                         <span className={`balance-transaction-type ${transaction.type}`}>
-                          {transaction.type === "subtract" ? t("balance_subtracted") : t("balance_added")}
+                          {transaction.type === "subtract"
+                            ? t("balance_subtracted")
+                            : transaction.type === "update"
+                              ? (t("balansyangilash") || "Balansni yangilash")
+                              : t("balance_added")}
                         </span>
                         <span className="balance-transaction-date">{new Date(transaction.createdAt).toLocaleString()}</span>
                         <div className="balance-transaction-amount">
