@@ -964,7 +964,8 @@ function OfficeXarajat() {
                   {projectFiles.map((project) => (
                     <div
                       key={project.id}
-                      className={`project-sidebar-item ${activeProjectId === project.id ? "active" : ""}`}
+                      className={`project-sidebar-item davomat-tooltip ${activeProjectId === project.id ? "active" : ""}`}
+                      data-tooltip={project.name}
                       onClick={() => {
                         if (activeProjectId !== project.id) {
                           setActiveProjectId(project.id);

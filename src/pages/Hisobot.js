@@ -72,6 +72,7 @@ const normalizeWorkerObjects = (
     ...obj,
     totalBalance: obj.totalBalance || balanceDefaults.totalBalance || { sum: 0, dollar: 0 },
     initialBalance: obj.initialBalance || balanceDefaults.initialBalance || { sum: 0, dollar: 0 },
+    contractAmount: obj.contractAmount || balanceDefaults.contractAmount || { sum: 0, dollar: 0 },
     balanceTransactions: Array.isArray(obj.balanceTransactions)
       ? obj.balanceTransactions
       : balanceDefaults.balanceTransactions || [],
@@ -135,6 +136,7 @@ function Hisobot() {
   const [assistantRecords, setAssistantRecords] = useState([]);
   const [totalBalance, setTotalBalance] = useState({ sum: 0, dollar: 0 });
   const [initialBalance, setInitialBalance] = useState({ sum: 0, dollar: 0 });
+  const [contractAmount, setContractAmount] = useState({ sum: 0, dollar: 0 });
   const [balanceTransactions, setBalanceTransactions] = useState([]);
   const [deletedBalanceTransactions, setDeletedBalanceTransactions] = useState([]);
   const [isBalanceHistoryOpen, setIsBalanceHistoryOpen] = useState(false);
@@ -244,6 +246,7 @@ function Hisobot() {
   );
   const activeTotalBalance = activeWorkerObject?.totalBalance || totalBalance;
   const activeInitialBalance = activeWorkerObject?.initialBalance || initialBalance;
+  const activeContractAmount = activeWorkerObject?.contractAmount || contractAmount;
   const activeBalanceTransactions = activeWorkerObject?.balanceTransactions || balanceTransactions;
   const activeDeletedBalanceTransactions =
     activeWorkerObject?.deletedBalanceTransactions || deletedBalanceTransactions;
@@ -269,6 +272,8 @@ function Hisobot() {
     updateScopedBalanceState("totalBalance", setTotalBalance, update, { sum: 0, dollar: 0 });
   const updateScopedInitialBalance = (update) =>
     updateScopedBalanceState("initialBalance", setInitialBalance, update, { sum: 0, dollar: 0 });
+  const updateScopedContractAmount = (update) =>
+    updateScopedBalanceState("contractAmount", setContractAmount, update, { sum: 0, dollar: 0 });
   const updateScopedBalanceTransactions = (update) =>
     updateScopedBalanceState("balanceTransactions", setBalanceTransactions, update, []);
   const updateScopedDeletedBalanceTransactions = (update) =>
@@ -531,6 +536,25 @@ function Hisobot() {
     return formatModeAmount(getTotalInMode(activeTotalBalance.sum, activeTotalBalance.dollar), currencyDisplayMode);
   };
 
+  const getContractAmountDisplay = () => {
+    const contract = activeContractAmount || { sum: 0, dollar: 0 };
+    if (currencyDisplayMode === "combined") {
+      return `${(parseFloat(contract.sum) || 0).toLocaleString()} ${t("som")} / ${(parseFloat(contract.dollar) || 0).toLocaleString()} $`;
+    }
+    return formatModeAmount(getTotalInMode(parseFloat(contract.sum) || 0, parseFloat(contract.dollar) || 0), currencyDisplayMode);
+  };
+
+  const getContractRemainingDisplay = () => {
+    const contract = activeContractAmount || { sum: 0, dollar: 0 };
+    const initial = activeInitialBalance || { sum: 0, dollar: 0 };
+    const remainingSum = Math.max(0, (parseFloat(contract.sum) || 0) - (parseFloat(initial.sum) || 0));
+    const remainingDollar = Math.max(0, (parseFloat(contract.dollar) || 0) - (parseFloat(initial.dollar) || 0));
+    if (currencyDisplayMode === "combined") {
+      return `${remainingSum.toLocaleString()} ${t("som")} / ${remainingDollar.toLocaleString()} $`;
+    }
+    return formatModeAmount(getTotalInMode(remainingSum, remainingDollar), currencyDisplayMode);
+  };
+
   const getBalanceTransactionEffect = (transaction) => ({
     [transaction.currency]: (parseFloat(transaction.amount) || 0) * (transaction.type === "subtract" ? -1 : 1),
   });
@@ -759,6 +783,8 @@ function Hisobot() {
     if (sb) setTotalBalance(JSON.parse(sb));
     const sib = localStorage.getItem(`initialBalance_${storedUsername}`);
     if (sib) setInitialBalance(JSON.parse(sib));
+    const sca = localStorage.getItem(`contractAmount_${storedUsername}`);
+    if (sca) setContractAmount(JSON.parse(sca));
     const sbt = localStorage.getItem(`balanceTransactions_${storedUsername}`);
     if (sbt) setBalanceTransactions(JSON.parse(sbt));
     const sdbt = localStorage.getItem(`deletedBalanceTransactions_${storedUsername}`);
@@ -775,6 +801,7 @@ function Hisobot() {
         setWorkerObjects(normalizeWorkerObjects(parsed, localWorkers, {
           totalBalance: sb ? JSON.parse(sb) : { sum: 0, dollar: 0 },
           initialBalance: sib ? JSON.parse(sib) : { sum: 0, dollar: 0 },
+          contractAmount: sca ? JSON.parse(sca) : { sum: 0, dollar: 0 },
           balanceTransactions: sbt ? JSON.parse(sbt) : [],
           deletedBalanceTransactions: sdbt ? JSON.parse(sdbt) : [],
         }));
@@ -805,6 +832,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
               if (Array.isArray(data.workers)) setWorkers(data.workers);
               if (data.totalBalance) setTotalBalance(data.totalBalance);
               if (data.initialBalance) setInitialBalance(data.initialBalance);
+              if (data.contractAmount) setContractAmount(data.contractAmount);
               if (Array.isArray(data.balanceTransactions)) setBalanceTransactions(data.balanceTransactions);
               if (Array.isArray(data.deletedBalanceTransactions)) setDeletedBalanceTransactions(data.deletedBalanceTransactions);
               if (Array.isArray(data.workerObjects)) setWorkerObjects(normalizeWorkerObjects(
@@ -813,6 +841,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 {
                   totalBalance: data.totalBalance,
                   initialBalance: data.initialBalance,
+                  contractAmount: data.contractAmount,
                   balanceTransactions: data.balanceTransactions,
                   deletedBalanceTransactions: data.deletedBalanceTransactions,
                 },
@@ -831,6 +860,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
           if (d.workers?.length) setWorkers(d.workers);
           if (d.totalBalance) setTotalBalance(d.totalBalance);
           if (d.initialBalance) setInitialBalance(d.initialBalance);
+          if (d.contractAmount) setContractAmount(d.contractAmount);
           if (Array.isArray(d.balanceTransactions)) setBalanceTransactions(d.balanceTransactions);
           if (Array.isArray(d.deletedBalanceTransactions)) setDeletedBalanceTransactions(d.deletedBalanceTransactions);
           if (d.projectFiles?.length) setProjectFiles(d.projectFiles);
@@ -845,6 +875,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
             {
               totalBalance: d.totalBalance,
               initialBalance: d.initialBalance,
+              contractAmount: d.contractAmount,
               balanceTransactions: d.balanceTransactions,
               deletedBalanceTransactions: d.deletedBalanceTransactions,
             },
@@ -875,6 +906,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     localStorage.setItem(`workers_${username}`, JSON.stringify(workers));
     localStorage.setItem(`totalBalance_${username}`, JSON.stringify(totalBalance));
     localStorage.setItem(`initialBalance_${username}`, JSON.stringify(initialBalance));
+    localStorage.setItem(`contractAmount_${username}`, JSON.stringify(contractAmount));
     localStorage.setItem(`balanceTransactions_${username}`, JSON.stringify(balanceTransactions));
     localStorage.setItem(`deletedBalanceTransactions_${username}`, JSON.stringify(deletedBalanceTransactions));
     localStorage.setItem(`projects_${username}`, JSON.stringify(projectFiles));
@@ -883,7 +915,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     localStorage.setItem(`globalEmail_${username}`, globalWorkerEmail);
     localStorage.setItem(`currencyDisplayMode_${username}`, currencyDisplayMode);
   localStorage.setItem(`dollarRate_${username}`, JSON.stringify(dollarRate));
-  }, [workers, totalBalance, initialBalance, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, cloudLoadComplete, isAssistant]);
+  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, cloudLoadComplete, isAssistant]);
 
   // 2. Cloud Save Effect (Synced & Debounced)
   useEffect(() => {
@@ -899,6 +931,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     workers,
     totalBalance,
     initialBalance,
+    contractAmount,
     balanceTransactions,
     deletedBalanceTransactions,
     projectFiles,
@@ -921,6 +954,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
         workers,
         totalBalance,
         initialBalance,
+        contractAmount,
         balanceTransactions,
         deletedBalanceTransactions,
         projectFiles,
@@ -937,6 +971,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
           workerObjects,
           totalBalance,
           initialBalance,
+          contractAmount,
           balanceTransactions,
           deletedBalanceTransactions,
         }],
@@ -969,7 +1004,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     }, 2500);
 
     return () => clearTimeout(timer);
-  }, [workers, totalBalance, initialBalance, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, cloudLoadComplete, isAssistant]);
+  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, cloudLoadComplete, isAssistant]);
 
   // --- END SYNC LOGIC ---
 
@@ -1034,6 +1069,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
       workerObjectId: activeWorkerObjectId,
       totalBalance: { ...activeTotalBalance },
       initialBalance: { ...activeInitialBalance },
+      contractAmount: { ...activeContractAmount },
       balanceTransactions: JSON.parse(JSON.stringify(activeBalanceTransactions)),
       deletedBalanceTransactions: JSON.parse(JSON.stringify(activeDeletedBalanceTransactions)),
     });
@@ -1056,6 +1092,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 workers: undoState.workers,
                 totalBalance: undoState.totalBalance,
                 initialBalance: undoState.initialBalance,
+                contractAmount: undoState.contractAmount || { sum: 0, dollar: 0 },
                 balanceTransactions: undoState.balanceTransactions || [],
                 deletedBalanceTransactions: undoState.deletedBalanceTransactions || [],
               }
@@ -1066,6 +1103,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     if (undoState.workerObjectId === null) {
       setTotalBalance(undoState.totalBalance);
       setInitialBalance(undoState.initialBalance);
+      if (undoState.contractAmount) setContractAmount(undoState.contractAmount);
       setBalanceTransactions(undoState.balanceTransactions || []);
       setDeletedBalanceTransactions(undoState.deletedBalanceTransactions || []);
     }
@@ -1715,42 +1753,78 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     setPendingBalanceAction(null);
   };
 
-  const handleUpdateBalans = () => {
-    saveForUndo(); // Save state before balance reset
+  const handleSaveContract = () => {
     const newAmount = parseFloat(balanceAmount || 0);
+    if (!Number.isFinite(newAmount) || newAmount < 0) return;
+    saveForUndo();
 
-    // Calculate total expenses so far (current + paid last month + history)
-    const totalExpenses = currentWorkers.reduce((acc, curr) => {
-      if (curr.currencyToReceive !== balanceCurrency) {
-        // Skip different currencies if they don't match the current balance being updated
-        return acc;
-      }
-      const currentCost = parseFloat(curr.amountToReceive) || 0;
-      const historyCost = (curr.history || []).reduce(
-        (hAcc, hCurr) =>
-          hCurr.currency === balanceCurrency
-            ? hAcc + (parseFloat(hCurr.amount) || 0)
-            : hAcc,
-        0,
-      );
-      const lastMonthPaid =
-        curr.currencyAlreadyReceived === balanceCurrency
-          ? parseFloat(curr.amountAlreadyReceived) || 0
-          : 0;
-      return acc + currentCost + historyCost + lastMonthPaid;
-    }, 0);
+    if (balanceCurrency === "all") {
+      updateScopedContractAmount({
+        sum: newAmount,
+        dollar: newAmount,
+      });
+    } else {
+      updateScopedContractAmount((prev) => ({
+        ...prev,
+        [balanceCurrency]: newAmount,
+      }));
+    }
 
-    // Reset initial balance: set the new one and preserve the other currency
-    updateScopedInitialBalance((prev) => ({
-      ...prev,
-      [balanceCurrency]: newAmount,
-    }));
+    handleBalansModalClose();
+  };
 
-    // Reset total balance: set the new one (minus expenses) and preserve the other currency
-    updateScopedTotalBalance((prev) => ({
-      ...prev,
-      [balanceCurrency]: newAmount - totalExpenses,
-    }));
+  const handleUpdateBalans = () => {
+    const newAmount = parseFloat(balanceAmount || 0);
+    if (!Number.isFinite(newAmount) || newAmount < 0) return;
+    saveForUndo(); // Save state before balance reset
+
+    const calculateExpenses = (curr) => {
+      return currentWorkers.reduce((acc, worker) => {
+        if (worker.currencyToReceive !== curr) {
+          return acc;
+        }
+        const currentCost = parseFloat(worker.amountToReceive) || 0;
+        const historyCost = (worker.history || []).reduce(
+          (hAcc, hCurr) =>
+            hCurr.currency === curr
+              ? hAcc + (parseFloat(hCurr.amount) || 0)
+              : hAcc,
+          0,
+        );
+        const lastMonthPaid =
+          worker.currencyAlreadyReceived === curr
+            ? parseFloat(worker.amountAlreadyReceived) || 0
+            : 0;
+        return acc + currentCost + historyCost + lastMonthPaid;
+      }, 0);
+    };
+
+    if (balanceCurrency === "all") {
+      const sumExpenses = calculateExpenses("sum");
+      const dollarExpenses = calculateExpenses("dollar");
+
+      updateScopedInitialBalance({
+        sum: newAmount,
+        dollar: newAmount,
+      });
+
+      updateScopedTotalBalance({
+        sum: newAmount === 0 ? 0 : newAmount - sumExpenses,
+        dollar: newAmount === 0 ? 0 : newAmount - dollarExpenses,
+      });
+    } else {
+      const totalExpenses = calculateExpenses(balanceCurrency);
+
+      updateScopedInitialBalance((prev) => ({
+        ...prev,
+        [balanceCurrency]: newAmount,
+      }));
+
+      updateScopedTotalBalance((prev) => ({
+        ...prev,
+        [balanceCurrency]: newAmount === 0 ? 0 : newAmount - totalExpenses,
+      }));
+    }
 
     handleBalansModalClose();
   };
@@ -1999,7 +2073,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                   {workerObjects.map((obj) => (
                     <div
                       key={obj.id}
-                      className={`project-sidebar-item ${activeWorkerObjectId === obj.id ? "active" : ""}`}
+                      className={`project-sidebar-item davomat-tooltip ${activeWorkerObjectId === obj.id ? "active" : ""}`}
+                      data-tooltip={obj.name}
                       onClick={() => {
                         setActiveWorkerObjectId(obj.id);
                         setActiveProjectId(null);
@@ -2047,7 +2122,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                   {officeBranches.map((branch) => (
                     <div
                       key={branch.id}
-                      className={`project-sidebar-item ${activeBranchId === branch.id ? "active" : ""}`}
+                      className={`project-sidebar-item davomat-tooltip ${activeBranchId === branch.id ? "active" : ""}`}
+                      data-tooltip={branch.name}
                       onClick={() => {
                         setActiveBranchId(branch.id);
                         setActiveProjectId(null);
@@ -2094,7 +2170,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                   {projectFiles.map((project) => (
                     <div
                       key={project.id}
-                      className={`project-sidebar-item ${activeProjectId === project.id ? "active" : ""}`}
+                      className={`project-sidebar-item davomat-tooltip ${activeProjectId === project.id ? "active" : ""}`}
+                      data-tooltip={project.name}
                       onClick={() => {
                         setActiveProjectId(project.id);
                         setActiveBranchId(null);
@@ -2649,9 +2726,17 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 <h3>{t("balance_last_transaction")}:</h3>
                 <p>{getLastBalanceTransactionDisplay()}</p>
               </div>
-              <div className="statistic6">
+              <div className="statistic7">
                 <h3>{t("boshlang'ichbalans")}:</h3>
                 <p>{getInitialBalanceDisplay()}</p>
+              </div>
+              <div className="statistic8">
+                <h3>{t("shartnoma_summasi")}:</h3>
+                <p>{getContractAmountDisplay()}</p>
+              </div>
+              <div className="statistic9">
+                <h3>{t("shartnoma_qoldiq")}:</h3>
+                <p>{getContractRemainingDisplay()}</p>
               </div>
 
               <div className="linear-stats">
@@ -3146,6 +3231,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 <h2>
                   {balanceMode === "add"
                     ? (t("balans_qoshish_tab") || "Balansga qo'shish")
+                    : balanceMode === "contract"
+                      ? (t("shartnoma_summasi_tab") || "Shartnoma summasi")
                     : balanceMode === "subtract"
                       ? (t("balans_ayirish_tab") || "Balansdan ayirish")
                     : (t("balansyangilash") || "Balansni yangilash")}
@@ -3153,6 +3240,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 <p>
                   {balanceMode === "add"
                     ? (t("balans_qoshish_desc") || "Mavjud balans miqdoriga qo'shish")
+                    : balanceMode === "contract"
+                      ? (t("shartnoma_summasi_desc") || "Shartnoma summasini kiritish yoki o'zgartirish")
                     : balanceMode === "subtract"
                       ? (t("balans_ayirish_desc") || "Balansdan summa ayirish")
                     : (t("yangibalansmiqdorinikiriting") || "Yangi balans miqdorini kiriting")}
@@ -3165,19 +3254,32 @@ if (sdr) setDollarRate(JSON.parse(sdr));
 
             {/* BODY */}
             <div className="modal-body">
-              {/* TABS FOR ADD / UPDATE */}
+              {/* TABS FOR ADD / CONTRACT / SUBTRACT / UPDATE */}
               <div className="balance-tabs-container">
                 <button
                   type="button"
                   className={`balance-tab ${balanceMode === "add" ? "active tab-add" : ""}`}
-                  onClick={() => setBalanceMode("add")}
+                  onClick={() => {
+                    setBalanceMode("add");
+                    if (balanceCurrency === "all") setBalanceCurrency("sum");
+                  }}
                 >
                   ➕ {t("balans_qoshish_tab") || "Balansga qo'shish"}
                 </button>
                 <button
                   type="button"
+                  className={`balance-tab ${balanceMode === "contract" ? "active tab-contract" : ""}`}
+                  onClick={() => setBalanceMode("contract")}
+                >
+                  📝 {t("shartnoma_summasi_tab") || "Shartnoma summasi"}
+                </button>
+                <button
+                  type="button"
                   className={`balance-tab ${balanceMode === "subtract" ? "active tab-subtract" : ""}`}
-                  onClick={() => setBalanceMode("subtract")}
+                  onClick={() => {
+                    setBalanceMode("subtract");
+                    if (balanceCurrency === "all") setBalanceCurrency("sum");
+                  }}
                 >
                   ➖ {t("balans_ayirish_tab") || "Balansdan ayirish"}
                 </button>
@@ -3193,17 +3295,38 @@ if (sdr) setDollarRate(JSON.parse(sdr));
               {/* CURRENT STANDING BALANCE INFO */}
               <div className="current-balance-info-card">
                 <span className="info-title">
-                  {t("joriy_balans") || "Joriy balans"}:
+                  {balanceMode === "contract"
+                    ? (t("shartnoma_holati") || "Shartnoma holati")
+                    : (t("joriy_balans") || "Joriy balans")}:
                 </span>
                 <div className="info-values">
-                  <div className="info-badge">
-                    <span>{t("boshlang'ichbalans") || "Boshlang'ich"}:</span>
-                    {getInitialBalanceDisplay()}
-                  </div>
-                  <div className="info-badge">
-                    <span>{t("qolganbalans") || "Qolgan"}:</span>
-                    {getTotalBalanceDisplay()}
-                  </div>
+                  {balanceMode === "contract" ? (
+                    <>
+                      <div className="info-badge">
+                        <span>{t("shartnoma_summasi") || "Shartnoma"}:</span>
+                        {getContractAmountDisplay()}
+                      </div>
+                      <div className="info-badge">
+                        <span>{t("boshlang'ichbalans") || "Olingan"}:</span>
+                        {getInitialBalanceDisplay()}
+                      </div>
+                      <div className="info-badge">
+                        <span>{t("shartnoma_qoldiq") || "Qolgan"}:</span>
+                        {getContractRemainingDisplay()}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="info-badge">
+                        <span>{t("boshlang'ichbalans") || "Boshlang'ich"}:</span>
+                        {getInitialBalanceDisplay()}
+                      </div>
+                      <div className="info-badge">
+                        <span>{t("qolganbalans") || "Qolgan"}:</span>
+                        {getTotalBalanceDisplay()}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -3213,6 +3336,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                     <label>
                       {balanceMode === "add"
                         ? (t("qoshiladigan_miqdor") || "Qo'shiladigan miqdor")
+                        : balanceMode === "contract"
+                          ? (t("shartnoma_summasi") || "Shartnoma summasi")
                         : balanceMode === "subtract"
                           ? (t("ayiriladigan_miqdor") || "Ayiriladigan miqdor")
                         : (t("balansmiqdori") || "Balans miqdori")}
@@ -3220,7 +3345,13 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                     <input
                       type="number"
                       value={balanceAmount}
-                      onChange={(e) => setBalanceAmount(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBalanceAmount(val);
+                        if (balanceMode === "update" && (val === "0" || parseFloat(val) === 0)) {
+                          setBalanceCurrency("all");
+                        }
+                      }}
                       placeholder="0"
                       autoFocus
                     />
@@ -3231,6 +3362,9 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                       value={balanceCurrency}
                       onChange={(e) => setBalanceCurrency(e.target.value)}
                     >
+                      {(balanceMode === "update" || balanceMode === "contract") && (
+                        <option value="all">{t("barchasi") || "Barchasi"}</option>
+                      )}
                       <option value="sum">{t("som")}</option>
                       <option value="dollar">$</option>
                     </select>
@@ -3246,6 +3380,19 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                     </strong>
                   </div>
                 )}
+                {balanceAmount.trim() !== "" && !isNaN(parseFloat(balanceAmount)) && parseFloat(balanceAmount) >= 0 && balanceMode === "contract" && (
+                  <div className="balance-preview-box">
+                    <span>{t("yangi_shartnoma_summasi") || "Yangi shartnoma summasi"}:</span>
+                    <strong>
+                      {parseFloat(balanceAmount).toLocaleString()}{" "}
+                      {balanceCurrency === "all"
+                        ? (t("barchasi") || "Barchasi")
+                        : balanceCurrency === "sum"
+                          ? t("som")
+                          : "$"}
+                    </strong>
+                  </div>
+                )}
                 {parseFloat(balanceAmount) > 0 && balanceMode === "subtract" && (
                   <div className="balance-preview-box preview-subtract">
                     <span>{t("yangi_boshlangich_balans") || "Yangi Umumiy olingan summa"}:</span>
@@ -3254,11 +3401,16 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                     </strong>
                   </div>
                 )}
-                {parseFloat(balanceAmount) > 0 && balanceMode === "update" && (
+                {balanceAmount.trim() !== "" && !isNaN(parseFloat(balanceAmount)) && parseFloat(balanceAmount) >= 0 && balanceMode === "update" && (
                   <div className="balance-preview-box preview-update">
                     <span>{t("yangi_boshlangich_balans") || "Yangi Umumiy olingan summa"}:</span>
                     <strong>
-                      {parseFloat(balanceAmount).toLocaleString()} {balanceCurrency === "sum" ? t("som") : "$"}
+                      {parseFloat(balanceAmount).toLocaleString()}{" "}
+                      {balanceCurrency === "all"
+                        ? (t("barchasi") || "Barchasi")
+                        : balanceCurrency === "sum"
+                          ? t("som")
+                          : "$"}
                     </strong>
                   </div>
                 )}
@@ -3271,16 +3423,38 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 {t("bekorqilish")}
               </button>
               <button
-                className={`btn ${balanceMode === "add" ? "add" : balanceMode === "subtract" ? "subtract" : "update"} ${!(parseFloat(balanceAmount) > 0) ? "disabled" : ""}`}
+                className={`btn ${
+                  balanceMode === "add"
+                    ? "add"
+                    : balanceMode === "contract"
+                      ? "contract"
+                    : balanceMode === "subtract"
+                      ? "subtract"
+                    : "update"
+                } ${
+                  (balanceMode === "update" || balanceMode === "contract")
+                    ? (balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0 ? "disabled" : "")
+                    : (!(parseFloat(balanceAmount) > 0) ? "disabled" : "")
+                }`}
                 onClick={
-                  parseFloat(balanceAmount) > 0
-                    ? (balanceMode === "add" ? handleAddBalans : balanceMode === "subtract" ? handleSubtractBalans : handleUpdateBalans)
-                    : null
+                  (balanceMode === "update" || balanceMode === "contract")
+                    ? (balanceAmount.trim() !== "" && !isNaN(parseFloat(balanceAmount)) && parseFloat(balanceAmount) >= 0
+                        ? (balanceMode === "contract" ? handleSaveContract : handleUpdateBalans)
+                        : null)
+                    : (parseFloat(balanceAmount) > 0
+                        ? (balanceMode === "add" ? handleAddBalans : handleSubtractBalans)
+                        : null)
                 }
-                disabled={!(parseFloat(balanceAmount) > 0)}
+                disabled={
+                  (balanceMode === "update" || balanceMode === "contract")
+                    ? (balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0)
+                    : !(parseFloat(balanceAmount) > 0)
+                }
               >
                 {balanceMode === "add"
                   ? (t("qoshish_btn") || "Qo'shish")
+                  : balanceMode === "contract"
+                    ? (t("saqlash") || "Saqlash")
                   : balanceMode === "subtract"
                     ? (t("balans_ayirish_tab") || "Balansdan ayirish")
                   : (t("yangilash") || "Yangilash")}

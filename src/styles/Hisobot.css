@@ -933,7 +933,7 @@
     font-size: 30px !important;
 }
 
-.statistic1, .statistic2, .statistic3, .statistic4, .statistic5, .statistic6 {
+.statistic1, .statistic2, .statistic3, .statistic4, .statistic5, .statistic6, .statistic7, .statistic8, .statistic9 {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -943,7 +943,7 @@
     margin: 0 0 30px 0;
 }
 
-.statistic1 h3, .statistic2 h3, .statistic3 h3, .statistic4 h3, .statistic5 h3, .statistic6 h3 {
+.statistic1 h3, .statistic2 h3, .statistic3 h3, .statistic4 h3, .statistic5 h3, .statistic6 h3, .statistic7 h3, .statistic8 h3, .statistic9 h3 {
     font-size: 16px;
     margin-bottom: 15px;
     width: 100% !important;
@@ -951,7 +951,7 @@
     text-align: center;
 }
 
-.statistic1 p, .statistic2 p, .statistic3 p, .statistic4 p, .statistic5 p, .statistic6 p {
+.statistic1 p, .statistic2 p, .statistic3 p, .statistic4 p, .statistic5 p, .statistic6 p, .statistic7 p, .statistic8 p, .statistic9 p {
     font-size: 16px;
     font-weight: 600;
     color: #fff;
@@ -973,7 +973,7 @@
     box-sizing: border-box;
 }
 
-.statistic1 p:hover, .statistic2 p:hover, .statistic3 p:hover, .statistic4 p:hover, .statistic5 p:hover, .statistic6 p:hover {
+.statistic1 p:hover, .statistic2 p:hover, .statistic3 p:hover, .statistic4 p:hover, .statistic5 p:hover, .statistic6 p:hover, .statistic7 p:hover, .statistic8 p:hover, .statistic9 p:hover {
     transform: translateY(-3px);
     box-shadow: 0 12px 25px rgba(86, 86, 255, 0.3), inset 0 1px 1px rgba(255, 255, 255, 0.2);
     background: linear-gradient(135deg, rgba(161, 161, 241, 0.25) 0%, rgba(86, 86, 255, 0.4) 100%);
@@ -1217,6 +1217,22 @@
   border-color: rgba(40, 236, 112, 0.4);
   color: #a8fbc4;
   box-shadow: 0 4px 12px rgba(40, 236, 112, 0.15);
+}
+
+.balance-tab.active.tab-contract {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.25) 0%, rgba(14, 165, 233, 0.25) 100%);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+  box-shadow: 0 4px 12px rgba(56, 189, 248, 0.15);
+}
+
+.modal-footer .btn.contract {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.6) 0%, rgba(2, 132, 199, 0.8) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #fff;
+}
+.modal-footer .btn.contract:hover {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.8) 0%, rgba(2, 132, 199, 1) 100%);
 }
 
 .balance-tab.active.tab-subtract {
@@ -1690,7 +1706,7 @@
 }
 
 .QurilishXarajatlari.expanded{
-    min-height: 250px;
+    min-height: 290px;
 }
 
 .project-list-container {
@@ -2629,4 +2645,22 @@
     transform: translateY(0);
     transition-delay: 0.7s;
     transition-duration: 140ms;
+}
+
+.project-sidebar-item.davomat-tooltip::after {
+    left: 8px;
+    right: auto;
+    top: calc(100% + 5px);
+    max-width: 250px;
+    white-space: normal;
+    word-break: break-word;
+}
+
+.pr-title.davomat-tooltip::after {
+    left: 0;
+    right: auto;
+    top: calc(100% + 8px);
+    max-width: min(320px, 80vw);
+    white-space: normal;
+    word-break: break-word;
 }

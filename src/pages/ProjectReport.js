@@ -581,7 +581,7 @@ function ProjectReport({
               ‹
             </button>
             <span className="pr-icon">🏗️</span>
-            <h2 className="pr-title">{projectName}</h2>
+            <h2 className="pr-title davomat-tooltip" data-tooltip={projectName}>{projectName}</h2>
           </div>
           <div className="pr-header-actions">
             <button className="pr-btn pr-btn-add" onClick={openAdd}>

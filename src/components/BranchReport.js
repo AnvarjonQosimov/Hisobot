@@ -365,7 +365,7 @@ function BranchReport({
           <div className="pr-title-area">
             <button className="pr-back-btn" onClick={onBack}>‹</button>
             <span className="pr-icon">🏢</span>
-            <h2 className="pr-title">{branchName}</h2>
+            <h2 className="pr-title davomat-tooltip" data-tooltip={branchName}>{branchName}</h2>
           </div>
           <div className="pr-header-actions">
             <button className="pr-btn pr-btn-add" onClick={() => { setEditItem(null); setAddModal(true); }}>+ {t("xarajat_qoshish") || "Xarajat qo'shish"}</button>
