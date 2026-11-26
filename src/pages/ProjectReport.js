@@ -56,7 +56,7 @@ function ProjectReport({
     quantity: "",
     unit: "dona",
     amountPerUnit: "",
-    currency: "sum",
+    currency: "dollar",
     date: new Date().toISOString().split("T")[0],
     isPaid: false,
     note: "",
@@ -387,7 +387,7 @@ function ProjectReport({
 
   const openAdd = () => {
     setEditItem(null);
-    setForm({ name: "", category: "material", quantity: "", unit: "dona", amountPerUnit: "", currency: "sum",
+    setForm({ name: "", category: "material", quantity: "", unit: "dona", amountPerUnit: "", currency: "dollar",
       date: new Date().toISOString().split("T")[0], isPaid: false, note: "", customCategoryName: "" });
     setAddModal(true);
   };
@@ -924,8 +924,8 @@ function ProjectReport({
                 <div className="pr-form-group">
                   <label>{t("valyuta")}</label>
                   <select value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
-                    <option value="sum">{t("som")}</option>
                     <option value="dollar">{t("dollar")} ($)</option>
+                    <option value="sum">{t("som")}</option>
                   </select>
                 </div>
               </div>

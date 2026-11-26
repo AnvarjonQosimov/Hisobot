@@ -48,10 +48,10 @@ const createWorkerObjectCopy = (worker) => ({
 const createNewWorkerObjectCopy = (worker) => ({
   ...worker,
   amountToReceive: "0",
-  currencyToReceive: "sum",
+  currencyToReceive: "dollar",
   dateToGive: "",
   amountAlreadyReceived: "0",
-  currencyAlreadyReceived: "sum",
+  currencyAlreadyReceived: "dollar",
   dateAlreadyReceived: "",
   currentWork: "",
   workPercent: "",
@@ -103,15 +103,19 @@ function Hisobot() {
   const [dateToGive, setDateToGive] = useState("");
   const [amountAlreadyReceived, setAmountAlreadyReceived] = useState("");
   const [dateAlreadyReceived, setDateAlreadyReceived] = useState("");
-  const [currencyToReceive, setCurrencyToReceive] = useState("sum");
-  const [currencyAlreadyReceived, setCurrencyAlreadyReceived] = useState("sum");
+  const [currencyToReceive, setCurrencyToReceive] = useState("dollar");
+  const [currencyAlreadyReceived, setCurrencyAlreadyReceived] = useState("dollar");
   const [balanceAmount, setBalanceAmount] = useState("");
-  const [balanceCurrency, setBalanceCurrency] = useState("sum");
+  const [balanceCurrency, setBalanceCurrency] = useState("dollar");
   const [balanceMode, setBalanceMode] = useState("add");
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeFilter, setActiveFilter] = useState("all"); // all, oldest, high
+  const [activeFilter, setActiveFilter] = useState(() => {
+    const storedUser = localStorage.getItem("username")?.toLowerCase();
+    const saf = storedUser ? localStorage.getItem(`activeFilter_${storedUser}`) : null;
+    return saf && ["all", "oldest", "high"].includes(saf) ? saf : "all";
+  });
   const [currencyDisplayMode, setCurrencyDisplayMode] = useState("combined"); // combined, sum, dollar
   const [dollarRate, setDollarRate] = useState(12000);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -241,15 +245,80 @@ function Hisobot() {
       })),
   ];
 
+  const statsWorkers = activeWorkerObjectId !== null
+    ? currentWorkers
+    : [
+        ...currentWorkers.filter(
+          (w) =>
+            parseFloat(w.amountToReceive) > 0 ||
+            parseFloat(w.amountAlreadyReceived) > 0 ||
+            (w.history && w.history.length > 0),
+        ),
+        ...workerObjects.flatMap((obj) => (Array.isArray(obj.workers) ? obj.workers : [])),
+      ];
+
   const activeWorkerObject = workerObjects.find(
     (object) => object.id === activeWorkerObjectId,
   );
-  const activeTotalBalance = activeWorkerObject?.totalBalance || totalBalance;
-  const activeInitialBalance = activeWorkerObject?.initialBalance || initialBalance;
-  const activeContractAmount = activeWorkerObject?.contractAmount || contractAmount;
-  const activeBalanceTransactions = activeWorkerObject?.balanceTransactions || balanceTransactions;
-  const activeDeletedBalanceTransactions =
-    activeWorkerObject?.deletedBalanceTransactions || deletedBalanceTransactions;
+
+  const aggregatedInitialBalance = workerObjects.reduce(
+    (acc, obj) => ({
+      sum: acc.sum + (parseFloat(obj.initialBalance?.sum) || 0),
+      dollar: acc.dollar + (parseFloat(obj.initialBalance?.dollar) || 0),
+    }),
+    {
+      sum: parseFloat(initialBalance?.sum) || 0,
+      dollar: parseFloat(initialBalance?.dollar) || 0,
+    },
+  );
+
+  const aggregatedTotalBalance = workerObjects.reduce(
+    (acc, obj) => ({
+      sum: acc.sum + (parseFloat(obj.totalBalance?.sum) || 0),
+      dollar: acc.dollar + (parseFloat(obj.totalBalance?.dollar) || 0),
+    }),
+    {
+      sum: parseFloat(totalBalance?.sum) || 0,
+      dollar: parseFloat(totalBalance?.dollar) || 0,
+    },
+  );
+
+  const aggregatedContractAmount = workerObjects.reduce(
+    (acc, obj) => ({
+      sum: acc.sum + (parseFloat(obj.contractAmount?.sum) || 0),
+      dollar: acc.dollar + (parseFloat(obj.contractAmount?.dollar) || 0),
+    }),
+    {
+      sum: parseFloat(contractAmount?.sum) || 0,
+      dollar: parseFloat(contractAmount?.dollar) || 0,
+    },
+  );
+
+  const aggregatedBalanceTransactions = [
+    ...(Array.isArray(balanceTransactions) ? balanceTransactions : []),
+    ...workerObjects.flatMap((obj) => (Array.isArray(obj.balanceTransactions) ? obj.balanceTransactions : [])),
+  ];
+
+  const aggregatedDeletedBalanceTransactions = [
+    ...(Array.isArray(deletedBalanceTransactions) ? deletedBalanceTransactions : []),
+    ...workerObjects.flatMap((obj) => (Array.isArray(obj.deletedBalanceTransactions) ? obj.deletedBalanceTransactions : [])),
+  ];
+
+  const activeTotalBalance = activeWorkerObject
+    ? (activeWorkerObject.totalBalance || { sum: 0, dollar: 0 })
+    : aggregatedTotalBalance;
+  const activeInitialBalance = activeWorkerObject
+    ? (activeWorkerObject.initialBalance || { sum: 0, dollar: 0 })
+    : aggregatedInitialBalance;
+  const activeContractAmount = activeWorkerObject
+    ? (activeWorkerObject.contractAmount || { sum: 0, dollar: 0 })
+    : aggregatedContractAmount;
+  const activeBalanceTransactions = activeWorkerObject
+    ? (activeWorkerObject.balanceTransactions || [])
+    : aggregatedBalanceTransactions;
+  const activeDeletedBalanceTransactions = activeWorkerObject
+    ? (activeWorkerObject.deletedBalanceTransactions || [])
+    : aggregatedDeletedBalanceTransactions;
 
   const updateScopedBalanceState = (key, rootSetter, update, fallback) => {
     if (activeWorkerObjectId === null) {
@@ -473,6 +542,50 @@ function Hisobot() {
     });
   };
 
+  const handleActiveFilterChange = (filter) => {
+    setActiveFilter(filter);
+    if (!username) return;
+
+    localStorage.setItem(`activeFilter_${username}`, filter);
+    if (!isAssistant) {
+      saveBossCabinet(username, { activeFilter: filter }).catch((error) => {
+        console.error("Failed to save active filter:", error);
+      });
+    }
+  };
+
+  const getWorkerSalaryForSort = (w) => {
+    let amount = parseAmount(w.amountToReceive);
+    let currency = w.currencyToReceive;
+
+    if (activeWorkerObjectId === null && amount <= 0) {
+      for (const obj of workerObjects) {
+        if (Array.isArray(obj.workers)) {
+          const found = obj.workers.find((ow) => String(ow.id) === String(w.id));
+          if (found && parseAmount(found.amountToReceive) > 0) {
+            const valInSum = convertToSum(parseAmount(found.amountToReceive), found.currencyToReceive);
+            if (valInSum > convertToSum(amount, currency)) {
+              amount = parseAmount(found.amountToReceive);
+              currency = found.currencyToReceive;
+            }
+          }
+        }
+      }
+    }
+
+    return convertToSum(amount, currency);
+  };
+
+  const getWorkerTimeForSort = (w) => {
+    if (w.createdAt) {
+      const t = new Date(w.createdAt).getTime();
+      if (!isNaN(t) && t > 0) return t;
+    }
+    const numId = Number(w.id);
+    if (!isNaN(numId) && numId > 1000000000) return numId;
+    return 0;
+  };
+
   const handleExportCurrentPage = () => {
     setIsExportModalOpen(true);
   };
@@ -524,14 +637,14 @@ function Hisobot() {
 
   const getInitialBalanceDisplay = () => {
     if (currencyDisplayMode === "combined") {
-      return `${activeInitialBalance.sum.toLocaleString()} ${t("som")} / ${activeInitialBalance.dollar.toLocaleString()} $`;
+      return `${activeInitialBalance.dollar.toLocaleString()} $ / ${activeInitialBalance.sum.toLocaleString()} ${t("som")}`;
     }
     return formatModeAmount(getTotalInMode(activeInitialBalance.sum, activeInitialBalance.dollar), currencyDisplayMode);
   };
 
   const getTotalBalanceDisplay = () => {
     if (currencyDisplayMode === "combined") {
-      return `${activeTotalBalance.sum.toLocaleString()} ${t("som")} / ${activeTotalBalance.dollar.toLocaleString()} $`;
+      return `${activeTotalBalance.dollar.toLocaleString()} $ / ${activeTotalBalance.sum.toLocaleString()} ${t("som")}`;
     }
     return formatModeAmount(getTotalInMode(activeTotalBalance.sum, activeTotalBalance.dollar), currencyDisplayMode);
   };
@@ -539,7 +652,7 @@ function Hisobot() {
   const getContractAmountDisplay = () => {
     const contract = activeContractAmount || { sum: 0, dollar: 0 };
     if (currencyDisplayMode === "combined") {
-      return `${(parseFloat(contract.sum) || 0).toLocaleString()} ${t("som")} / ${(parseFloat(contract.dollar) || 0).toLocaleString()} $`;
+      return `${(parseFloat(contract.dollar) || 0).toLocaleString()} $ / ${(parseFloat(contract.sum) || 0).toLocaleString()} ${t("som")}`;
     }
     return formatModeAmount(getTotalInMode(parseFloat(contract.sum) || 0, parseFloat(contract.dollar) || 0), currencyDisplayMode);
   };
@@ -550,7 +663,7 @@ function Hisobot() {
     const remainingSum = Math.max(0, (parseFloat(contract.sum) || 0) - (parseFloat(initial.sum) || 0));
     const remainingDollar = Math.max(0, (parseFloat(contract.dollar) || 0) - (parseFloat(initial.dollar) || 0));
     if (currencyDisplayMode === "combined") {
-      return `${remainingSum.toLocaleString()} ${t("som")} / ${remainingDollar.toLocaleString()} $`;
+      return `${remainingDollar.toLocaleString()} $ / ${remainingSum.toLocaleString()} ${t("som")}`;
     }
     return formatModeAmount(getTotalInMode(remainingSum, remainingDollar), currencyDisplayMode);
   };
@@ -590,7 +703,7 @@ function Hisobot() {
       }
       if (transaction.currency === "all") {
         if (currencyDisplayMode === "combined") {
-          return `${amount.toLocaleString()} ${t("som")} / ${amount.toLocaleString()} $`;
+          return `${amount.toLocaleString()} $ / ${amount.toLocaleString()} ${t("som")}`;
         }
         return formatModeAmount(getTotalInMode(amount, amount), currencyDisplayMode);
       }
@@ -607,14 +720,14 @@ function Hisobot() {
 
   const getHighestSalaryDisplay = () => {
     if (currencyDisplayMode === "combined") {
-      const sumHigh = currentWorkers
+      const sumHigh = statsWorkers
         .filter((w) => w.currencyToReceive === "sum")
         .sort(
           (a, b) =>
             (parseFloat(b.amountToReceive) || 0) -
             (parseFloat(a.amountToReceive) || 0),
         )[0];
-      const dolHigh = currentWorkers
+      const dolHigh = statsWorkers
         .filter((w) => w.currencyToReceive === "dollar")
         .sort(
           (a, b) =>
@@ -629,10 +742,10 @@ function Hisobot() {
         ? `${dolHigh.workerName}: ${parseFloat(dolHigh.amountToReceive).toLocaleString()} $`
         : t("yo'q");
 
-      return `${sumText} / ${dolText}`;
+      return `${dolText} / ${sumText}`;
     }
 
-    const converted = currentWorkers
+    const converted = statsWorkers
       .map((w) => {
         const amount = parseAmount(w.amountToReceive);
         const value =
@@ -650,7 +763,7 @@ function Hisobot() {
 
   const getTotalExpensesDisplay = () => {
     if (currencyDisplayMode === "combined") {
-      const totalSum = currentWorkers
+      const totalSum = statsWorkers
         .reduce((acc, curr) => {
           const currentCost =
             curr.currencyToReceive === "sum"
@@ -671,7 +784,7 @@ function Hisobot() {
         }, 0)
         .toLocaleString();
 
-      const totalDollar = currentWorkers
+      const totalDollar = statsWorkers
         .reduce((acc, curr) => {
           const currentCost =
             curr.currencyToReceive === "dollar"
@@ -692,10 +805,10 @@ function Hisobot() {
         }, 0)
         .toLocaleString();
 
-      return `${totalSum} ${t("som")} / ${totalDollar} $`;
+      return `${totalDollar} $ / ${totalSum} ${t("som")}`;
     }
 
-    const total = currentWorkers.reduce((acc, curr) => {
+    const total = statsWorkers.reduce((acc, curr) => {
       const currentCost = parseAmount(curr.amountToReceive);
       const historyCost = (curr.history || []).reduce((hAcc, hCurr) => {
         const amount = parseAmount(hCurr.amount);
@@ -721,24 +834,24 @@ function Hisobot() {
 
   const getRemainingUnpaidDisplay = () => {
     if (currencyDisplayMode === "combined") {
-      const unpaidSum = currentWorkers
+      const unpaidSum = statsWorkers
         .filter((w) => !w.isPaid)
         .reduce((acc, curr) =>
           acc + (curr.currencyToReceive === "sum" ? parseAmount(curr.amountToReceive) : 0),
           0,
         )
         .toLocaleString();
-      const unpaidDollar = currentWorkers
+      const unpaidDollar = statsWorkers
         .filter((w) => !w.isPaid)
         .reduce((acc, curr) =>
           acc + (curr.currencyToReceive === "dollar" ? parseAmount(curr.amountToReceive) : 0),
           0,
         )
         .toLocaleString();
-      return `${unpaidSum} ${t("som")} / ${unpaidDollar} $`;
+      return `${unpaidDollar} $ / ${unpaidSum} ${t("som")}`;
     }
 
-    const total = currentWorkers
+    const total = statsWorkers
       .filter((w) => !w.isPaid)
       .reduce((acc, curr) => {
         const amount = parseAmount(curr.amountToReceive);
@@ -836,6 +949,8 @@ const scdm = localStorage.getItem(`currencyDisplayMode_${storedUsername}`);
 if (scdm) setCurrencyDisplayMode(scdm);
 const sdr = localStorage.getItem(`dollarRate_${storedUsername}`);
 if (sdr) setDollarRate(JSON.parse(sdr));
+const saf = localStorage.getItem(`activeFilter_${storedUsername}`);
+if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     }
 
     // 3. Fetch from Cloud
@@ -909,6 +1024,9 @@ if (sdr) setDollarRate(JSON.parse(sdr));
           if (Number.isFinite(Number(d.dollarRate)) && Number(d.dollarRate) > 0) {
             setDollarRate(Number(d.dollarRate));
           }
+          if (["all", "oldest", "high"].includes(d.activeFilter)) {
+            setActiveFilter(d.activeFilter);
+          }
         }
       } catch (e) { 
         console.error("Cloud load failed/offline:", e); 
@@ -937,8 +1055,9 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     localStorage.setItem(`workerObjects_${username}`, JSON.stringify(workerObjects));
     localStorage.setItem(`globalEmail_${username}`, globalWorkerEmail);
     localStorage.setItem(`currencyDisplayMode_${username}`, currencyDisplayMode);
-  localStorage.setItem(`dollarRate_${username}`, JSON.stringify(dollarRate));
-  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, cloudLoadComplete, isAssistant]);
+    localStorage.setItem(`dollarRate_${username}`, JSON.stringify(dollarRate));
+    localStorage.setItem(`activeFilter_${username}`, activeFilter);
+  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, activeFilter, cloudLoadComplete, isAssistant]);
 
   // 2. Cloud Save Effect (Synced & Debounced)
   useEffect(() => {
@@ -963,6 +1082,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     workerObjects,
     currencyDisplayMode,
     dollarRate,
+    activeFilter,
     username,
     };
     const cloudPayloadSignature = JSON.stringify(cloudPayload);
@@ -986,6 +1106,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
         workerObjects,
         currencyDisplayMode,
         dollarRate,
+        activeFilter,
       });
 
       const sectionPayloads = [
@@ -1027,7 +1148,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     }, 2500);
 
     return () => clearTimeout(timer);
-  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, cloudLoadComplete, isAssistant]);
+  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, activeFilter, cloudLoadComplete, isAssistant]);
 
   // --- END SYNC LOGIC ---
 
@@ -1063,8 +1184,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
     setDateToGive("");
     setAmountAlreadyReceived("");
     setDateAlreadyReceived("");
-    setCurrencyToReceive("sum");
-    setCurrencyAlreadyReceived("sum");
+    setCurrencyToReceive("dollar");
+    setCurrencyAlreadyReceived("dollar");
     setCurrentWork("");
     setWorkPercent("");
     setIsOtherWork(false);
@@ -1082,7 +1203,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
   const handleBalansModalClose = () => {
     setBalansQoshish(false);
     setBalanceAmount("");
-    setBalanceCurrency("sum");
+    setBalanceCurrency("dollar");
     setBalanceMode("add");
   };
 
@@ -1870,22 +1991,35 @@ if (sdr) setDollarRate(JSON.parse(sdr));
 
     // Aggregating historical and current payments
     let allPayments = [];
-    currentWorkers.forEach((w) => {
+    const workersList = statsWorkers.length > 0 ? statsWorkers : currentWorkers;
+    workersList.forEach((w) => {
       // Add current month's payment if it exists
-      if (parseFloat(w.amountAlreadyReceived) > 0) {
+      const currentReceived = parseFloat(w.amountAlreadyReceived);
+      if (currentReceived > 0) {
+        const paymentDate = w.dateAlreadyReceived ? new Date(w.dateAlreadyReceived) : new Date(w.createdAt);
+        const amountInMode = currencyDisplayMode === "dollar"
+          ? convertToDollar(currentReceived, w.currencyAlreadyReceived)
+          : convertToSum(currentReceived, w.currencyAlreadyReceived);
         allPayments.push({
-          date: new Date(w.createdAt),
-          amount: parseFloat(w.amountAlreadyReceived),
+          date: isNaN(paymentDate.getTime()) ? new Date(w.createdAt) : paymentDate,
+          amount: amountInMode,
           currency: w.currencyAlreadyReceived,
         });
       }
       // Add archived payments
       (w.history || []).forEach((h) => {
-        allPayments.push({
-          date: new Date(h.date),
-          amount: parseFloat(h.amount),
-          currency: h.currency,
-        });
+        const hAmount = parseFloat(h.amount);
+        if (hAmount > 0) {
+          const hDate = new Date(h.date);
+          const amountInMode = currencyDisplayMode === "dollar"
+            ? convertToDollar(hAmount, h.currency)
+            : convertToSum(hAmount, h.currency);
+          allPayments.push({
+            date: isNaN(hDate.getTime()) ? new Date() : hDate,
+            amount: amountInMode,
+            currency: h.currency,
+          });
+        }
       });
     });
 
@@ -1947,9 +2081,18 @@ if (sdr) setDollarRate(JSON.parse(sdr));
   };
 
   const getCircularData = () => {
-    const totalCount = currentWorkers.length;
+    let list;
+    if (activeWorkerObjectId !== null) {
+      list = currentWorkers;
+    } else {
+      const objectWorkers = workerObjects.flatMap((obj) => (Array.isArray(obj.workers) ? obj.workers : []));
+      const objectWorkerIds = new Set(objectWorkers.map((w) => String(w.id)));
+      const unassignedWorkers = currentWorkers.filter((w) => !objectWorkerIds.has(String(w.id)));
+      list = [...objectWorkers, ...unassignedWorkers];
+    }
+    const totalCount = list.length;
     if (totalCount === 0) return { paid: 0, unpaid: 0, percent: 0 };
-    const paidCount = currentWorkers.filter((w) => w.isPaid).length;
+    const paidCount = list.filter((w) => w.isPaid).length;
     const percent = Math.round((paidCount / totalCount) * 100);
     return { paid: paidCount, unpaid: totalCount - paidCount, percent };
   };
@@ -2399,7 +2542,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
               + {t("qo'shish")}
             </h3>
             )}
-            {!isAssistant && (
+            {!isAssistant && activeWorkerObjectId !== null && (
             <h3 className="addH3" onClick={handleBalansClick}>
               + {t("balans")}
             </h3>
@@ -2460,16 +2603,13 @@ if (sdr) setDollarRate(JSON.parse(sdr));
               );
 
               if (activeFilter === "oldest") {
-                filtered = [...filtered]
-                  .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-                  .slice(0, 5);
+                filtered = [...filtered].sort(
+                  (a, b) => getWorkerTimeForSort(a) - getWorkerTimeForSort(b),
+                );
               } else if (activeFilter === "high") {
-                filtered = filtered.filter((w) => {
-                  const val = parseFloat(w.amountToReceive) || 0;
-                  return w.currencyToReceive === "sum"
-                    ? val > 5000000
-                    : val > 500;
-                });
+                filtered = [...filtered].sort(
+                  (a, b) => getWorkerSalaryForSort(b) - getWorkerSalaryForSort(a),
+                );
               }
 
               if (filtered.length === 0) {
@@ -2728,7 +2868,15 @@ if (sdr) setDollarRate(JSON.parse(sdr));
               </div>
               <div className="statistic2">
                 <h3>{t("jamiishchilar")}:</h3>
-                <p>{currentWorkers.length}</p>
+                <p>
+                  {activeWorkerObjectId === null
+                    ? new Set([
+                        ...workers.map((w) => String(w.id)),
+                        ...workerObjects.flatMap((o) => (Array.isArray(o.workers) ? o.workers : []).map((w) => String(w.id))),
+                        ...assistantRecords.filter((r) => r.type === "worker").map((r) => String(r.id)),
+                      ]).size
+                    : currentWorkers.length}
+                </p>
               </div>
               <div className="statistic3">
                 <h3>{t("engbalandmaosh")}:</h3>
@@ -3011,8 +3159,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                       value={currencyToReceive}
                       onChange={(e) => setCurrencyToReceive(e.target.value)}
                     >
-                      <option value="sum">{t("som")}</option>
                       <option value="dollar">$</option>
+                      <option value="sum">{t("som")}</option>
                     </select>
                   </div>
                 </div>
@@ -3106,8 +3254,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                         setCurrencyAlreadyReceived(e.target.value)
                       }
                     >
-                      <option value="sum">{t("som")}</option>
                       <option value="dollar">$</option>
+                      <option value="sum">{t("som")}</option>
                     </select>
                   </div>
                 </div>
@@ -3400,8 +3548,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                       {(balanceMode === "update" || balanceMode === "contract") && (
                         <option value="all">{t("barchasi") || "Barchasi"}</option>
                       )}
-                      <option value="sum">{t("som")}</option>
                       <option value="dollar">$</option>
+                      <option value="sum">{t("som")}</option>
                     </select>
                   </div>
                 </div>
@@ -3585,8 +3733,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 <div className="input-group small">
                   <label>{t("valyuta")}</label>
                   <select value={editingBalanceTransaction.currency} onChange={(event) => setEditingBalanceTransaction((prev) => ({ ...prev, currency: event.target.value }))}>
-                    <option value="sum">{t("som")}</option>
                     <option value="dollar">$</option>
+                    <option value="sum">{t("som")}</option>
                   </select>
                 </div>
               </div>
@@ -3810,8 +3958,8 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                         })
                       }
                     >
-                      <option value="sum">{t("som")}</option>
                       <option value="dollar">$</option>
+                      <option value="sum">{t("som")}</option>
                     </select>
                   </div>
                 </div>
@@ -3880,7 +4028,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 <button
                   className={`filter-btn ${activeFilter === "oldest" ? "active" : ""}`}
                   onClick={() => {
-                    setActiveFilter(
+                    handleActiveFilterChange(
                       activeFilter === "oldest" ? "all" : "oldest",
                     );
                     setIsFilterModalOpen(false);
@@ -3891,7 +4039,7 @@ if (sdr) setDollarRate(JSON.parse(sdr));
                 <button
                   className={`filter-btn ${activeFilter === "high" ? "active" : ""}`}
                   onClick={() => {
-                    setActiveFilter(activeFilter === "high" ? "all" : "high");
+                    handleActiveFilterChange(activeFilter === "high" ? "all" : "high");
                     setIsFilterModalOpen(false);
                   }}
                 >

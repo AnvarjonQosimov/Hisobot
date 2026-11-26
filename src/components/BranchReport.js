@@ -46,7 +46,7 @@ function BranchReport({
   const [form, setForm] = useState({
     name: "",
     amount: "",
-    currency: "sum",
+    currency: "dollar",
     date: new Date().toISOString().split("T")[0],
     isPaid: false,
     note: "",
@@ -501,8 +501,8 @@ function BranchReport({
                 <div className="pr-form-group">
                   <label>{t("valyuta")}</label>
                   <select value={form.currency} onChange={e => setForm({ ...form, currency: e.target.value })}>
-                    <option value="sum">{t("som")}</option>
                     <option value="dollar">$</option>
+                    <option value="sum">{t("som")}</option>
                   </select>
                 </div>
               </div>

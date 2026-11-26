@@ -27,12 +27,12 @@ export const formatMoneyTotals = (
   somLabel,
 ) => {
   if (displayMode === "combined") {
-    return `${(Number(sumAmount) || 0).toLocaleString()} ${somLabel} / ${(Number(dollarAmount) || 0).toLocaleString()} $`;
+    return `${(Number(dollarAmount) || 0).toLocaleString()} $ / ${(Number(sumAmount) || 0).toLocaleString()} ${somLabel}`;
   }
 
-  const total = displayMode === "sum"
-    ? (Number(sumAmount) || 0) + (Number(dollarAmount) || 0) * dollarRate
-    : (Number(dollarAmount) || 0) +
-      (dollarRate > 0 ? (Number(sumAmount) || 0) / dollarRate : 0);
-  return `${total.toLocaleString()} ${displayMode === "sum" ? somLabel : "$"}`;
+  const total = displayMode === "dollar"
+    ? (Number(dollarAmount) || 0) +
+      (dollarRate > 0 ? (Number(sumAmount) || 0) / dollarRate : 0)
+    : (Number(sumAmount) || 0) + (Number(dollarAmount) || 0) * dollarRate;
+  return `${total.toLocaleString()} ${displayMode === "dollar" ? "$" : somLabel}`;
 };

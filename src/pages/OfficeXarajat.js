@@ -26,10 +26,10 @@ function OfficeXarajat() {
   const [dateToPay, setDateToPay] = useState("");
   const [amountAlreadyPaid, setAmountAlreadyPaid] = useState("");
   const [dateAlreadyPaid, setDateAlreadyPaid] = useState("");
-  const [currencyToPay, setCurrencyToPay] = useState("sum");
-  const [currencyAlreadyPaid, setCurrencyAlreadyPaid] = useState("sum");
+  const [currencyToPay, setCurrencyToPay] = useState("dollar");
+  const [currencyAlreadyPaid, setCurrencyAlreadyPaid] = useState("dollar");
   const [balanceAmount, setBalanceAmount] = useState("");
-  const [balanceCurrency, setBalanceCurrency] = useState("sum");
+  const [balanceCurrency, setBalanceCurrency] = useState("dollar");
   const [balanceMode, setBalanceMode] = useState("add");
   const [balanceError, setBalanceError] = useState("");
 
@@ -273,8 +273,8 @@ function OfficeXarajat() {
     setDateToPay("");
     setAmountAlreadyPaid("");
     setDateAlreadyPaid("");
-    setCurrencyToPay("sum");
-    setCurrencyAlreadyPaid("sum");
+    setCurrencyToPay("dollar");
+    setCurrencyAlreadyPaid("dollar");
     setMiniCalcOpen(false);
     setCalcDisplay("0");
     setCalcPrevious(null);
@@ -285,7 +285,7 @@ function OfficeXarajat() {
   const handleBalansModalClose = () => {
     setBalansQoshish(false);
     setBalanceAmount("");
-    setBalanceCurrency("sum");
+    setBalanceCurrency("dollar");
     setBalanceMode("add");
     setBalanceError("");
     setMiniCalcOpen(false);
@@ -1305,8 +1305,8 @@ function OfficeXarajat() {
               <div className="statistic1">
                 <h3>{t("Umumiy olingan summa")}:</h3>
                 <p>
-                  {initialBalance.sum.toLocaleString()} so'm /{" "}
-                  {initialBalance.dollar.toLocaleString()} $
+                  {initialBalance.dollar.toLocaleString()} ${" "}
+                  {initialBalance.sum.toLocaleString()} so'm
                 </p>
               </div>
               <div className="statistic2">
@@ -1331,7 +1331,7 @@ function OfficeXarajat() {
                           (parseFloat(b.amountToPay) || 0) -
                           (parseFloat(a.amountToPay) || 0),
                       )[0];
-                    return `${sumHigh ? sumHigh.expenseName + ": " + parseFloat(sumHigh.amountToPay).toLocaleString() + " so'm" : t("yo'q")} / ${dolHigh ? dolHigh.expenseName + ": " + parseFloat(dolHigh.amountToPay).toLocaleString() + " $" : t("yo'q")}`;
+                    return `${dolHigh ? dolHigh.expenseName + ": " + parseFloat(dolHigh.amountToPay).toLocaleString() + " $" : t("yo'q")} / ${sumHigh ? sumHigh.expenseName + ": " + parseFloat(sumHigh.amountToPay).toLocaleString() + " so'm" : t("yo'q")}`;
                   })()}
                 </p>
               </div>
@@ -1344,8 +1344,8 @@ function OfficeXarajat() {
                       : ""
                   }
                 >
-                  {totalBalance.sum.toLocaleString()} {t("som")} /{" "}
-                  {totalBalance.dollar.toLocaleString()} $
+                  {totalBalance.dollar.toLocaleString()} ${" "}
+                  {totalBalance.sum.toLocaleString()} {t("som")}
                 </p>
               </div>
 
@@ -1520,8 +1520,8 @@ function OfficeXarajat() {
                       onChange={(e) => setCurrencyToPay(e.target.value)}
                       className="modal-select"
                     >
-                      <option value="sum">{t("som")}</option>
                       <option value="dollar">{t("dollar")} ($)</option>
+                      <option value="sum">{t("som")}</option>
                     </select>
                   </div>
                 </div>
@@ -1553,8 +1553,8 @@ function OfficeXarajat() {
                       onChange={(e) => setCurrencyAlreadyPaid(e.target.value)}
                       className="modal-select"
                     >
-                      <option value="sum">{t("som")}</option>
                       <option value="dollar">{t("dollar")} ($)</option>
+                      <option value="sum">{t("som")}</option>
                     </select>
                   </div>
                 </div>
@@ -1689,8 +1689,8 @@ function OfficeXarajat() {
                     onChange={(e) => { setBalanceCurrency(e.target.value); setBalanceError(""); }}
                     className="modal-select"
                   >
-                    <option value="sum">{t("som")}</option>
                     <option value="dollar">$</option>
+                    <option value="sum">{t("som")}</option>
                   </select>
                 </div>
 
@@ -1982,8 +1982,8 @@ function OfficeXarajat() {
                         })
                       }
                     >
-                      <option value="sum">{t("som")}</option>
                       <option value="dollar">$</option>
+                      <option value="sum">{t("som")}</option>
                     </select>
                   </div>
                 </div>
