@@ -2707,13 +2707,13 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                                 {t("sana")}: {worker.dateToGive}
                               </span>
                             </div>
-                            <div className="val-group">
-                              <p>{t("olgansumma")}:</p>
-                              <strong className="received">{receivedDisplay}</strong>
-                              <span className="small-date">
-                                {t("olgan")}: {worker.dateAlreadyReceived}
-                              </span>
-                            </div>
+                                <div className="val-group">
+                                  <p>{t("olgansumma")}:</p>
+                                  <strong className="received">{receivedDisplay}</strong>
+                                  <span className="small-date">
+                                    {t("olgan")}: {worker.dateAlreadyReceived}
+                                  </span>
+                                </div>
                         </div>}
 
                         <div className="worker-actions">
@@ -3235,7 +3235,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   />
                 </div>
 
-                <div className="row">
+                {/* <div className="row">
                   <div className="input-group">
                     <label>{t("olgansumma")}</label>
                     <input
@@ -3326,7 +3326,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     value={dateAlreadyReceived}
                     onChange={(e) => setDateAlreadyReceived(e.target.value)}
                   />
-                </div>
+                </div> */}
 
 
                   </>
