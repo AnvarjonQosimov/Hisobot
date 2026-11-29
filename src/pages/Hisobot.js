@@ -1685,6 +1685,11 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
             } else {
               saveForUndo();
               setWorkerObjects(nextWorkerObjects);
+              setWorkers((prev) =>
+                prev.filter(
+                  (w) => !(String(w.id) === String(deleteWorkerId) && w.sourceObjectId === activeWorkerObjectId),
+                ),
+              );
             }
           } catch (error) {
             console.error("Failed to completely delete worker data:", error);
@@ -1798,8 +1803,64 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     }));
 
     updateCurrentWorkers(
-      currentWorkers.map((w) => (w.id === id ? { ...w, isPaid: newIsPaid } : w)),
+      currentWorkers.map((w) => {
+        if (w.id !== id) return w;
+        const existingHistory = Array.isArray(w.history) ? w.history : [];
+        let nextHistory = existingHistory;
+        if (newIsPaid) {
+          const paymentEntry = {
+            amount: normalizeAmountString(w.amountToReceive) || "0",
+            currency: w.currencyToReceive || "dollar",
+            date: new Date().toISOString().split("T")[0],
+            type: "paid",
+            work: w.currentWork || "",
+            percent: w.workPercent || "",
+            objectName: activeWorkerObject?.name || "",
+          };
+          nextHistory = [...existingHistory, paymentEntry];
+        } else {
+          const lastPaidIdx = [...existingHistory]
+            .reverse()
+            .findIndex((h) => h.type === "paid");
+          if (lastPaidIdx !== -1) {
+            const removeIdx = existingHistory.length - 1 - lastPaidIdx;
+            nextHistory = existingHistory.filter((_, idx) => idx !== removeIdx);
+          }
+        }
+        return { ...w, isPaid: newIsPaid, history: nextHistory };
+      }),
     );
+
+    if (activeWorkerObjectId !== null && worker.includeInAllWorkers) {
+      setWorkers((prev) =>
+        prev.map((w) => {
+          if (String(w.id) !== String(id)) return w;
+          const existingHistory = Array.isArray(w.history) ? w.history : [];
+          let nextHistory = existingHistory;
+          if (newIsPaid) {
+            const paymentEntry = {
+              amount: normalizeAmountString(worker.amountToReceive) || "0",
+              currency: worker.currencyToReceive || "dollar",
+              date: new Date().toISOString().split("T")[0],
+              type: "paid",
+              work: worker.currentWork || "",
+              percent: worker.workPercent || "",
+              objectName: activeWorkerObject?.name || "",
+            };
+            nextHistory = [...existingHistory, paymentEntry];
+          } else {
+            const lastPaidIdx = [...existingHistory]
+              .reverse()
+              .findIndex((h) => h.type === "paid");
+            if (lastPaidIdx !== -1) {
+              const removeIdx = existingHistory.length - 1 - lastPaidIdx;
+              nextHistory = existingHistory.filter((_, idx) => idx !== removeIdx);
+            }
+          }
+          return { ...w, isPaid: newIsPaid, history: nextHistory };
+        }),
+      );
+    }
   };
 
   const handleNextMonth = (id) => {
@@ -2846,7 +2907,20 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                         <div className="history-section">
                           <h4>{t("to'lovlartarixi")}:</h4>
                           {(worker.history || []).length === 0 ? (
-                            <p className="no-history">{t("tarix_mavjud_emas")}</p>
+                            worker.isPaid && parseAmount(worker.amountToReceive) > 0 ? (
+                              <div className="history-item">
+                                <span>
+                                  {worker.dateToGive || new Date(worker.createdAt).toLocaleDateString()}
+                                </span>
+                                <span>
+                                  {normalizeAmountString(worker.amountToReceive)}
+                                  {worker.currencyToReceive === "sum" ? "so'm" : "$"}
+                                </span>
+                                <span className="h-type">{t("tolandi")}</span>
+                              </div>
+                            ) : (
+                              <p className="no-history">{t("tarix_mavjud_emas")}</p>
+                            )
                           ) : (
                             worker.history.map((h, idx) => (
                               <div key={idx} className="history-item">
@@ -2942,7 +3016,11 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   {activeWorkerObjectId === null
                     ? new Set([
                         ...workers.map((w) => String(w.id)),
-                        ...workerObjects.flatMap((o) => (Array.isArray(o.workers) ? o.workers : []).map((w) => String(w.id))),
+                        ...workerObjects.flatMap((o) =>
+                          (Array.isArray(o.workers) ? o.workers : [])
+                            .filter((w) => w.includeInAllWorkers === true)
+                            .map((w) => String(w.id)),
+                        ),
                         ...assistantRecords.filter((r) => r.type === "worker").map((r) => String(r.id)),
                       ]).size
                     : currentWorkers.length}
@@ -3218,7 +3296,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     <input
                       type="number"
                       value={amountToReceive}
-                      onChange={(e) => setAmountToReceive(e.target.value)}
+                      onChange={(e) => setAmountToReceive(normalizeAmountString(e.target.value))}
                       placeholder="0"
                     />
                   </div>
@@ -3398,6 +3476,29 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   />
                 </div> */}
 
+
+                <div className="input-group" style={{ marginTop: "10px" }}>
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      cursor: "pointer",
+                      userSelect: "none",
+                      marginBottom: 0,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={includeInAllWorkers}
+                      onChange={(e) => setIncludeInAllWorkers(e.target.checked)}
+                      style={{ width: "18px", height: "18px", cursor: "pointer", accentColor: "#6c63ff" }}
+                    />
+                    <span>
+                      {t("include_in_all_workers") || "Barcha ishchilar sahifasiga ham qo'shish"}
+                    </span>
+                  </label>
+                </div>
 
                   </>
                 )}
@@ -4259,7 +4360,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   <div className="val-group">
                     <p>{t("olishikerak")}:</p>
                     <strong className="to-receive">
-                      {selectedWorker.amountToReceive} {selectedWorker.currencyToReceive === "sum" ? t("som") : "$"}
+                      {normalizeAmountString(selectedWorker.amountToReceive) || "0"} {selectedWorker.currencyToReceive === "sum" ? t("som") : "$"}
                     </strong>
                     <span className="small-date">{t("sana")}: {selectedWorker.dateToGive}</span>
                   </div>
@@ -4291,7 +4392,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   <div className="val-group">
                     <p>{t("olgansumma")}:</p>
                     <strong className="received">
-                      {selectedWorker.amountAlreadyReceived} {selectedWorker.currencyAlreadyReceived === "sum" ? t("som") : "$"}
+                      {normalizeAmountString(selectedWorker.amountAlreadyReceived) || "0"} {selectedWorker.currencyAlreadyReceived === "sum" ? t("som") : "$"}
                     </strong>
                     <span className="small-date">{t("olgan")}: {selectedWorker.dateAlreadyReceived}</span>
                   </div>

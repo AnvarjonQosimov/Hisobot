@@ -561,5 +561,6 @@
   "attendance_photo_preview_alt": "Предпросмотр фото лица",
   "attendance_retake_photo": "Переснять",
   "attendance_use_photo": "Подтвердить фото",
-  "attendance_switch_camera": "Переключить камеру"
+  "attendance_switch_camera": "Переключить камеру",
+  "include_in_all_workers": "Добавить в меню Все рабочие"
 }

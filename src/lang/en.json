@@ -561,5 +561,6 @@
   "attendance_photo_preview_alt": "Face photo preview",
   "attendance_retake_photo": "Retake",
   "attendance_use_photo": "Use this photo",
-  "attendance_switch_camera": "Switch camera"
+  "attendance_switch_camera": "Switch camera",
+  "include_in_all_workers": "Include to the All workers menu"
 }

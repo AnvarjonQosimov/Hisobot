@@ -229,6 +229,29 @@ export const saveBossCabinet = async (bossEmail, data) => {
 const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
   const currentWorkers = new Map();
   const objectWorkByWorkerId = new Map();
+  const paidInfoByWorkerId = new Map();
+  // objectAppearances: workerId -> [{objectId, objectName, isPaid, amountToReceive, ...}]
+  const objectAppearancesByWorkerId = new Map();
+
+  const addPaidInfo = (workerId, worker, isRoot = false) => {
+    const prev = paidInfoByWorkerId.get(workerId) || {
+      isPaid: false,
+      dollar: 0,
+      sum: 0,
+      countedObjectIds: new Set(),
+    };
+    if (worker?.isPaid) {
+      prev.isPaid = true;
+      const amt = parseFloat(worker.amountToReceive) || 0;
+      const cur = worker.currencyToReceive || "dollar";
+      if (isRoot && worker.sourceObjectId !== undefined && worker.sourceObjectId !== null) {
+        prev.countedObjectIds.add(String(worker.sourceObjectId));
+      }
+      if (cur === "sum") prev.sum += amt;
+      else prev.dollar += amt;
+    }
+    paidInfoByWorkerId.set(workerId, prev);
+  };
   const rootWorkerIds = new Set();
 
   workers.forEach((worker) => {
@@ -238,6 +261,7 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
     const workerId = String(worker.id);
     currentWorkers.set(workerId, worker);
     rootWorkerIds.add(workerId);
+    addPaidInfo(workerId, worker, true);
   });
 
   workerObjects.forEach((workerObject) => {
@@ -250,6 +274,28 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
 
       const workerId = String(worker.id);
       if (!currentWorkers.has(workerId)) currentWorkers.set(workerId, worker);
+      const existingPaidInfo = paidInfoByWorkerId.get(workerId);
+      if (!existingPaidInfo?.countedObjectIds?.has(String(workerObject.id))) {
+        addPaidInfo(workerId, worker, false);
+        const updatedPaidInfo = paidInfoByWorkerId.get(workerId);
+        updatedPaidInfo?.countedObjectIds?.add(String(workerObject.id));
+      }
+
+      const appearances = objectAppearancesByWorkerId.get(workerId) || [];
+      appearances.push({
+        objectId: String(workerObject.id),
+        objectName: workerObject.name || "",
+        isPaid: Boolean(worker.isPaid),
+        amountToReceive: worker.amountToReceive || "0",
+        currencyToReceive: worker.currencyToReceive || "dollar",
+        dateToGive: worker.dateToGive || "",
+        amountAlreadyReceived: worker.amountAlreadyReceived || "0",
+        currencyAlreadyReceived: worker.currencyAlreadyReceived || "dollar",
+        dateAlreadyReceived: worker.dateAlreadyReceived || "",
+        currentWork: worker.currentWork || "",
+        workPercent: worker.workPercent || "",
+      });
+      objectAppearancesByWorkerId.set(workerId, appearances);
 
       const rootHistoryKeys = new Set(
         rootWorkerIds.has(workerId)
@@ -276,6 +322,9 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
               objectName: workerObject.name,
               type: "current",
               isCurrent: true,
+              isPaid: Boolean(worker.isPaid),
+              amountToReceive: worker.amountToReceive || "0",
+              currencyToReceive: worker.currencyToReceive || "dollar",
             }]
           : []),
       ];
@@ -307,6 +356,13 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
     const workerData = { ...worker };
     delete workerData.workerCode;
     workerData.objectWorkHistory = objectWorkByWorkerId.get(workerId) || [];
+    const paidInfo = paidInfoByWorkerId.get(workerId);
+    workerData.isPaidEffective = Boolean(paidInfo?.isPaid);
+    workerData.paidTotals = {
+      dollar: paidInfo?.dollar || 0,
+      sum: paidInfo?.sum || 0,
+    };
+    workerData.objectAppearances = objectAppearancesByWorkerId.get(workerId) || [];
     const workerDocument = {
       bossEmail: ownerEmail,
       ownerEmail,

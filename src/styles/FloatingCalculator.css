@@ -7,7 +7,7 @@
     border: 1px solid rgba(161, 161, 241, 0.3);
     border-radius: 16px;
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5), 0 0 20px rgba(161, 161, 241, 0.1);
-    z-index: 10000;
+    z-index: 2147483640;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -239,7 +239,7 @@
 }
 
 .calc-confirm-overlay {
-    position: absolute;
+    position: fixed;
     top: 0;
     left: 0;
     right: 0;
@@ -249,7 +249,7 @@
     align-items: center;
     justify-content: center;
     padding: 20px;
-    z-index: 10001;
+    z-index: 2147483645;
 }
 
 .calc-confirm-modal {

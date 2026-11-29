@@ -567,5 +567,6 @@
   "attendance_photo_preview_alt": "Yuz rasmini oldindan ko'rish",
   "attendance_retake_photo": "Qayta olish",
   "attendance_use_photo": "Rasmni tasdiqlash",
-  "attendance_switch_camera": "Kamerani almashtirish"
+  "attendance_switch_camera": "Kamerani almashtirish",
+  "include_in_all_workers": "Barcha ishchilar bo'limiga qo'shish"
 }

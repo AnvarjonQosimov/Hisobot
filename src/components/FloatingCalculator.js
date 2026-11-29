@@ -99,6 +99,10 @@ const FloatingCalculator = ({ isOpen, onClose }) => {
   useEffect(() => {
     const handleKeyPress = (e) => {
       if (!isOpen) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) {
+        return;
+      }
       const key = e.key;
       if (key >= '0' && key <= '9') handleNumberClick(parseInt(key));
       else if (key === '+') handleOperation('+');
@@ -117,7 +121,7 @@ const FloatingCalculator = ({ isOpen, onClose }) => {
 
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <motion.div
       drag
       dragMomentum={false}
@@ -264,7 +268,8 @@ const FloatingCalculator = ({ isOpen, onClose }) => {
         </AnimatePresence>,
         document.body,
       )}
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 };
 

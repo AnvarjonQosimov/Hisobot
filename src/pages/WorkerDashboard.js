@@ -299,6 +299,40 @@ setIsDetailModalOpen(true);
 
   if (loading) return <Loading />;
 
+  const isWorkerPaid = Boolean(worker?.isPaidEffective ?? worker?.isPaid ?? false);
+  const computedPaidTotals = (() => {
+    if (!worker) return { dollar: 0, sum: 0 };
+    // Try paidTotals from server first
+    if (worker.paidTotals && (worker.paidTotals.dollar > 0 || worker.paidTotals.sum > 0)) {
+      return worker.paidTotals;
+    }
+    // Fall back: sum up 'paid' entries in history
+    const historyPaid = (Array.isArray(worker.history) ? worker.history : [])
+      .filter((h) => h.type === "paid")
+      .reduce(
+        (acc, h) => {
+          const amt = parseFloat(h.amount) || 0;
+          if (h.currency === "sum") acc.sum += amt;
+          else acc.dollar += amt;
+          return acc;
+        },
+        { dollar: 0, sum: 0 },
+      );
+    if (historyPaid.dollar > 0 || historyPaid.sum > 0) return historyPaid;
+    // Fall back: use current amountToReceive if isPaid
+    if (isWorkerPaid && parseFloat(worker.amountToReceive) > 0) {
+      return {
+        dollar: worker.currencyToReceive !== "sum" ? (parseFloat(worker.amountToReceive) || 0) : 0,
+        sum: worker.currencyToReceive === "sum" ? (parseFloat(worker.amountToReceive) || 0) : 0,
+      };
+    }
+    return { dollar: 0, sum: 0 };
+  })();
+  const paidParts = [];
+  if (computedPaidTotals.dollar > 0) paidParts.push(`${computedPaidTotals.dollar.toLocaleString()} $`);
+  if (computedPaidTotals.sum > 0) paidParts.push(`${computedPaidTotals.sum.toLocaleString()} ${t("som")}`);
+  const paidAmountDisplay = paidParts.join(" / ");
+
   return (
     <div className="Hisobot WorkerDashboard">
       <button
@@ -417,47 +451,85 @@ setIsDetailModalOpen(true);
                   </>
                 )}
               </section> */}
-              <div
-  className={`worker-item ${worker.isPaid ? "paid-row" : ""}`}
-  onClick={handleOpenDetail}
->
-                <div className="worker-item-main">
-                  <div className="worker-info" style={{ width: '25%' }}>
-                    <div className="name-date">
-                      <h3>{worker.workerName}</h3>
-                      <span>{new Date(worker.createdAt).toLocaleDateString()}</span>
+              {/* OLD SINGLE CARD - replaced with multi-appearance map below */}
+              {(() => {
+                const appearances = Array.isArray(worker.objectAppearances) && worker.objectAppearances.length > 0
+                  ? worker.objectAppearances
+                  : [{
+                      objectId: null,
+                      objectName: null,
+                      isPaid: Boolean(worker.isPaid),
+                      amountToReceive: worker.amountToReceive || "0",
+                      currencyToReceive: worker.currencyToReceive || "dollar",
+                      dateToGive: worker.dateToGive || "",
+                      amountAlreadyReceived: worker.amountAlreadyReceived || "0",
+                      currencyAlreadyReceived: worker.currencyAlreadyReceived || "dollar",
+                      dateAlreadyReceived: worker.dateAlreadyReceived || "",
+                      currentWork: worker.currentWork || "",
+                      workPercent: worker.workPercent || "",
+                    }];
+
+                return appearances.map((appearance, appIdx) => (
+                  <div key={`app-${appIdx}`} style={{ marginBottom: appIdx < appearances.length - 1 ? "16px" : "0" }}>
+                    <div
+                      className={`worker-item ${appearance.isPaid ? "paid-row" : ""}`}
+                      onClick={handleOpenDetail}
+                    >
+                      <div className="worker-item-main">
+                        <div className="worker-info" style={{ width: '25%' }}>
+                          <input
+                            type="checkbox"
+                            className="paid-checkbox"
+                            checked={Boolean(appearance.isPaid)}
+                            readOnly
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                            style={{ cursor: "default" }}
+                            aria-label={appearance.isPaid ? t("worker_paid_status") : t("worker_unpaid_status")}
+                          />
+                          <div className="name-date">
+                            <h3>
+                              {worker.workerName}
+                              {appearance.objectName && (
+                                <small style={{ fontSize: "11px", fontWeight: 400, color: "rgba(146,151,223,0.8)", marginLeft: "8px" }}>
+                                  {appearance.objectName}
+                                </small>
+                              )}
+                            </h3>
+                            <span>{new Date(worker.createdAt).toLocaleDateString()}</span>
+                          </div>
+                        </div>
+
+                        <div className="worker-values" style={{ width: '55%' }}>
+                          <div className="val-group">
+                            <p>{t("qilayotganishi")}</p>
+                            <strong>
+                              {appearance.currentWork || t("yo'q")} ({appearance.workPercent || "0%"})
+                            </strong>
+                          </div>
+                          <div className="val-group">
+                            <p>{t("olishikerak")}:</p>
+                            <strong className="to-receive">
+                              {formatWorkerAmount(appearance.amountToReceive, appearance.currencyToReceive)}
+                            </strong>
+                            <span className="small-date">
+                              {t("sana")}: {appearance.dateToGive}
+                            </span>
+                          </div>
+                          <div className="val-group">
+                            <p>{t("olgansumma")}:</p>
+                            <strong className="received">
+                              {formatWorkerAmount(appearance.amountAlreadyReceived, appearance.currencyAlreadyReceived)}
+                            </strong>
+                            <span className="small-date">
+                              {t("olgan")}: {appearance.dateAlreadyReceived}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-
-                  <div className="worker-values" style={{ width: '55%' }}>
-                    <div className="val-group">
-                      <p>{t("qilayotganishi")}</p>
-                      <strong>
-                        {worker.currentWork || t("yo'q")} ({worker.workPercent || "0%"})
-                      </strong>
-                    </div>
-                    <div className="val-group">
-                      <p>{t("olishikerak")}:</p>
-                      <strong className="to-receive">
-                        {formatWorkerAmount(worker.amountToReceive, worker.currencyToReceive)}
-                      </strong>
-                      <span className="small-date">
-                        {t("sana")}: {worker.dateToGive}
-                      </span>
-                    </div>
-                    <div className="val-group">
-                      <p>{t("olgansumma")}:</p>
-                      <strong className="received">
-                        {formatWorkerAmount(worker.amountAlreadyReceived, worker.currencyAlreadyReceived)}
-                      </strong>
-                      <span className="small-date">
-                        {t("olgan")}: {worker.dateAlreadyReceived}
-                      </span>
-                    </div>
-                  </div>
-
-                </div>
-              </div>
+                ));
+              })()}
 
               {/* Circular stats below the card */}
               <div style={{ display: 'flex', gap: '20px', marginTop: '40px', flexWrap: 'wrap' }}>
@@ -659,7 +731,7 @@ setIsDetailModalOpen(true);
         {/* СТАТУС ОПЛАТЫ */}
         <div
           className="payment-status"
-          data-paid={worker.isPaid ? "true" : "false"}
+          data-paid={isWorkerPaid ? "true" : "false"}
           style={{
             marginTop: "20px",
             padding: "15px 20px",
@@ -670,11 +742,11 @@ setIsDetailModalOpen(true);
             {t("to'langan") || "Оплата"}:
           </span>
 
-          <strong className="payment-status-value">
-            {worker.isPaid
-              ? `✓ ${t("worker_paid_status")}`
-              : `○ ${t("worker_unpaid_status")}`}
-          </strong>
+          {isWorkerPaid ? (
+            <strong className="payment-status-value" style={{ color: "rgb(40, 236, 112)" }}>
+              ✓ {paidAmountDisplay || t("worker_paid_status")}
+            </strong>
+          ) : null}
         </div>
 
 
