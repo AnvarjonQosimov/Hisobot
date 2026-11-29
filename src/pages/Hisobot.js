@@ -105,6 +105,7 @@ function Hisobot() {
   const [dateAlreadyReceived, setDateAlreadyReceived] = useState("");
   const [currencyToReceive, setCurrencyToReceive] = useState("dollar");
   const [currencyAlreadyReceived, setCurrencyAlreadyReceived] = useState("dollar");
+  const [includeInAllWorkers, setIncludeInAllWorkers] = useState(false);
   const [balanceAmount, setBalanceAmount] = useState("");
   const [balanceCurrency, setBalanceCurrency] = useState("dollar");
   const [balanceMode, setBalanceMode] = useState("add");
@@ -254,7 +255,13 @@ function Hisobot() {
             parseFloat(w.amountAlreadyReceived) > 0 ||
             (w.history && w.history.length > 0),
         ),
-        ...workerObjects.flatMap((obj) => (Array.isArray(obj.workers) ? obj.workers : [])),
+        ...workerObjects.flatMap((obj) =>
+          (Array.isArray(obj.workers) ? obj.workers : []).filter(
+            (w) =>
+              w.includeInAllWorkers === true &&
+              !currentWorkers.some((cw) => String(cw.id) === String(w.id)),
+          ),
+        ),
       ];
 
   const activeWorkerObject = workerObjects.find(
@@ -461,6 +468,13 @@ function Hisobot() {
       );
   };
 
+  const normalizeAmountString = (value) => {
+    if (value === "" || value === null || value === undefined) return "";
+    const str = String(value).trim();
+    if (str === "") return "";
+    const cleaned = str.replace(/^0+(?=\d)/, "");
+    return cleaned === "" ? "0" : cleaned;
+  };
   const parseAmount = (value) => parseFloat(value) || 0;
   const convertToSum = (amount, currency) =>
     currency === "sum" ? amount : amount * dollarRate;
@@ -1186,6 +1200,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setDateAlreadyReceived("");
     setCurrencyToReceive("dollar");
     setCurrencyAlreadyReceived("dollar");
+    setIncludeInAllWorkers(false);
     setCurrentWork("");
     setWorkPercent("");
     setIsOtherWork(false);
@@ -1274,6 +1289,9 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   const handleAddWorker = async () => {
     if (!isFormValid) return;
 
+    const normalizedAmountToReceive = normalizeAmountString(amountToReceive);
+    const normalizedAmountAlreadyReceived = normalizeAmountString(amountAlreadyReceived);
+
     const finalWork = isOtherWork ? customWork : currentWork;
     const finalPercent = isOtherWorkPercent
       ? (customWorkPercent && !customWorkPercent.includes('%') ? `${customWorkPercent}%` : customWorkPercent)
@@ -1329,16 +1347,17 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         id: currentWorker?.id || Date.now(),
         workerName,
         ...(activeWorkerObjectId !== null && {
-          amountToReceive,
+          amountToReceive: normalizedAmountToReceive,
           currencyToReceive,
           dateToGive,
-          amountAlreadyReceived,
+          amountAlreadyReceived: normalizedAmountAlreadyReceived,
           currencyAlreadyReceived,
           dateAlreadyReceived,
           currentWork: finalWork,
           workPercent: finalPercent,
           prevWork: finalPrevWork,
           prevWorkPercent: finalPrevPercent,
+          includeInAllWorkers,
         }),
         createdAt: currentWorker?.createdAt || new Date().toISOString(),
         isPaid: currentWorker?.isPaid || false,
@@ -1358,16 +1377,17 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       const assistantWorker = {
         id: Date.now(),
         workerName,
-        amountToReceive,
+        amountToReceive: normalizedAmountToReceive,
         currencyToReceive,
         dateToGive,
-        amountAlreadyReceived,
+        amountAlreadyReceived: normalizedAmountAlreadyReceived,
         currencyAlreadyReceived,
         dateAlreadyReceived,
         currentWork: finalWork,
         workPercent: finalPercent,
         prevWork: finalPrevWork,
         prevWorkPercent: finalPrevPercent,
+        includeInAllWorkers: activeWorkerObjectId !== null ? includeInAllWorkers : false,
         createdAt: new Date().toISOString(),
         isPaid: false,
         history: [],
@@ -1391,51 +1411,85 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
     if (editMode) {
       saveForUndo();
+      const updatedFields = {
+        workerName,
+        ...(activeWorkerObjectId !== null && {
+          amountToReceive: normalizedAmountToReceive,
+          currencyToReceive,
+          dateToGive,
+          amountAlreadyReceived: normalizedAmountAlreadyReceived,
+          currencyAlreadyReceived,
+          dateAlreadyReceived,
+          currentWork: finalWork,
+          workPercent: finalPercent,
+          prevWork: finalPrevWork,
+          prevWorkPercent: finalPrevPercent,
+          includeInAllWorkers,
+        }),
+        workerCode: trimmedWorkerCode
+      };
       updateCurrentWorkers(
         currentWorkers.map((w) =>
           w.id === editingWorkerId
             ? {
               ...w,
-              workerName,
-              ...(activeWorkerObjectId !== null && {
-                amountToReceive,
-                currencyToReceive,
-                dateToGive,
-                amountAlreadyReceived,
-                currencyAlreadyReceived,
-                dateAlreadyReceived,
-                currentWork: finalWork,
-                workPercent: finalPercent,
-                prevWork: finalPrevWork,
-                prevWorkPercent: finalPrevPercent,
-              }),
-              workerCode: trimmedWorkerCode
+              ...updatedFields,
             }
             : w,
         ),
       );
+      if (activeWorkerObjectId !== null) {
+        const editedWorker = currentWorkers.find((w) => w.id === editingWorkerId);
+        if (includeInAllWorkers) {
+          const allWorkersEntry = {
+            ...(editedWorker || {}),
+            ...updatedFields,
+            id: editingWorkerId,
+            createdAt: editedWorker?.createdAt || new Date().toISOString(),
+            isPaid: editedWorker?.isPaid || false,
+            history: editedWorker?.history || [],
+            sourceObjectId: activeWorkerObjectId,
+          };
+          setWorkers((prev) => {
+            const exists = prev.some((w) => String(w.id) === String(editingWorkerId));
+            return exists
+              ? prev.map((w) => (String(w.id) === String(editingWorkerId) ? { ...w, ...allWorkersEntry } : w))
+              : [allWorkersEntry, ...prev];
+          });
+        } else {
+          setWorkers((prev) =>
+            prev.filter(
+              (w) => !(String(w.id) === String(editingWorkerId) && w.sourceObjectId === activeWorkerObjectId),
+            ),
+          );
+        }
+      }
     } else {
       saveForUndo();
       const newWorkerId = workerIdForCode;
       const newWorker = {
         id: newWorkerId,
         workerName,
-        amountToReceive,
+        amountToReceive: normalizedAmountToReceive,
         currencyToReceive,
         dateToGive,
-        amountAlreadyReceived,
+        amountAlreadyReceived: normalizedAmountAlreadyReceived,
         currencyAlreadyReceived,
         dateAlreadyReceived,
         currentWork: finalWork,
         workPercent: finalPercent,
         prevWork: finalPrevWork,
         prevWorkPercent: finalPrevPercent,
+        ...(activeWorkerObjectId !== null && { includeInAllWorkers }),
         createdAt: new Date().toISOString(),
         isPaid: false,
         history: [],
         workerCode: trimmedWorkerCode
       };
       updateCurrentWorkers([newWorker, ...currentWorkers]);
+      if (activeWorkerObjectId !== null && includeInAllWorkers) {
+        setWorkers((prev) => [{ ...newWorker, sourceObjectId: activeWorkerObjectId }, ...prev]);
+      }
     }
     handleAddWorkerModalClose();
   };
@@ -1490,12 +1544,21 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setEditingWorkerId(worker.id);
     setWorkerName(worker.workerName);
     setWorkerCode(worker.workerCode || "");
-    setAmountToReceive(worker.amountToReceive);
+    setAmountToReceive(normalizeAmountString(worker.amountToReceive));
     setDateToGive(worker.dateToGive);
-    setAmountAlreadyReceived(worker.amountAlreadyReceived);
+    setAmountAlreadyReceived(normalizeAmountString(worker.amountAlreadyReceived));
     setDateAlreadyReceived(worker.dateAlreadyReceived);
-    setCurrencyToReceive(worker.currencyToReceive);
-    setCurrencyAlreadyReceived(worker.currencyAlreadyReceived);
+    setCurrencyToReceive(
+      Number(worker.amountToReceive || 0) === 0 || !worker.currencyToReceive
+        ? "dollar"
+        : worker.currencyToReceive,
+    );
+    setCurrencyAlreadyReceived(
+      Number(worker.amountAlreadyReceived || 0) === 0 || !worker.currencyAlreadyReceived
+        ? "dollar"
+        : worker.currencyAlreadyReceived,
+    );
+    setIncludeInAllWorkers(Boolean(worker.includeInAllWorkers));
 
     // Set work fields
     const workOptions = ["Dizayn", "Plan", "Barchasi"];
@@ -2097,7 +2160,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     return { paid: paidCount, unpaid: totalCount - paidCount, percent };
   };
 
-  const isFormValid = activeWorkerObjectId === null
+  /* const isFormValid = activeWorkerObjectId === null
     ? Boolean(workerName.trim())
     : Boolean(
         workerName.trim() &&
@@ -2105,6 +2168,13 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         dateToGive &&
         amountAlreadyReceived &&
         dateAlreadyReceived
+      ); */
+
+  const isFormValid = activeWorkerObjectId === null
+    ? Boolean(workerName.trim())
+    : Boolean(
+        workerName.trim() &&
+        amountToReceive
       );
   const changeLanguage = (lng) => {
     i18n.changeLanguage(lng);
@@ -2557,7 +2627,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               {t("filtrlash")}
             </button>
 
-            <div className="davomat">
+            {/* <div className="davomat">
               <button
                 className="davomat_btn davomat-tooltip"
                 data-tooltip={t("attendance_page_title")}
@@ -2567,14 +2637,14 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 <div className="davomat_ico">
                   <SiLibreofficecalc />
                 </div>
-                <div className="davomt_text">
+                <div className="davomt_text"> */}
                   {/* <h3 className="davomat_t">
                   {t("davomat")}
                 </h3> */}
-                </div>
+                {/* </div>
                 </Link>
               </button>
-            </div>
+            </div> */}
 
             {undoState && (
               <div className="undo-group">
@@ -2718,7 +2788,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
                         <div className="worker-actions">
                           {activeWorkerObjectId !== null && !isAssistant && !worker.assistantRecordId && <>
-                              <button
+                              {/* <button
                                 className="month-btn"
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -2727,7 +2797,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                                 title={t("yangi_oy_sikl") || "Yangi oy/Sikl"}
                               >
                                 🔄
-                              </button>
+                              </button> */}
 
                               {/* <button
                                 className="addnewproject"

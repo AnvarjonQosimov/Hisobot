@@ -2668,3 +2668,9 @@
     white-space: normal;
     word-break: break-word;
 }
+
+
+.history-toggle-btn{
+    border-radius: 7px;
+    border: 1.9px solid rgb(211, 211, 211);
+}

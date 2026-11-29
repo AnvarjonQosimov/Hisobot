@@ -373,7 +373,7 @@ setIsDetailModalOpen(true);
           )}
           {worker ? (
             <div className="worker-list" style={{ height: "auto" }}>
-              <section className={`worker-attendance-checkin ${attendanceRecord ? "has-attendance-card" : ""}`}>
+              {/* <section className={`worker-attendance-checkin ${attendanceRecord ? "has-attendance-card" : ""}`}>
                 {attendanceRecord ? (
                   <article className="worker-attendance-card">
                     <div className="worker-attendance-photo">
@@ -416,7 +416,7 @@ setIsDetailModalOpen(true);
                     </button>
                   </>
                 )}
-              </section>
+              </section> */}
               <div
   className={`worker-item ${worker.isPaid ? "paid-row" : ""}`}
   onClick={handleOpenDetail}
