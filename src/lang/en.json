@@ -562,5 +562,15 @@
   "attendance_retake_photo": "Retake",
   "attendance_use_photo": "Use this photo",
   "attendance_switch_camera": "Switch camera",
-  "include_in_all_workers": "Include to the All workers menu"
+  "include_in_all_workers": "Include to the All workers menu",
+  "shartnoma_nomi": "Contract name",
+  "shartnoma_nomi_placeholder": "e.g. Main contract",
+  "shartnoma_qoshish": "Add contract",
+  "shartnomalar_royxati": "Contracts list",
+  "shartnoma_tanlash": "Calculate from contract",
+  "shu_oy_berilgan": "Given this month",
+  "berilgan_foiz": "Given percent (%)",
+  "qoldiq_oylik": "Remaining",
+  "berilgan_qisqa": "Given",
+  "contract_default_name": "Contract"
 }

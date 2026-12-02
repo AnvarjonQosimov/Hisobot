@@ -57,9 +57,24 @@ const createNewWorkerObjectCopy = (worker) => ({
   workPercent: "",
   prevWork: "",
   prevWorkPercent: "",
+  givenThisMonthAmount: "",
+  givenThisMonthPercent: "",
+  contractId: "",
+  contractName: "",
   isPaid: false,
   history: [],
 });
+
+const computeContractTotals = (contractsList = []) =>
+  (Array.isArray(contractsList) ? contractsList : []).reduce(
+    (acc, contract) => {
+      const amt = parseFloat(contract?.amount) || 0;
+      if (contract?.currency === "sum") acc.sum += amt;
+      else acc.dollar += amt;
+      return acc;
+    },
+    { sum: 0, dollar: 0 },
+  );
 
 const normalizeWorkerObjects = (
   rawObjects,
@@ -73,6 +88,7 @@ const normalizeWorkerObjects = (
     totalBalance: obj.totalBalance || balanceDefaults.totalBalance || { sum: 0, dollar: 0 },
     initialBalance: obj.initialBalance || balanceDefaults.initialBalance || { sum: 0, dollar: 0 },
     contractAmount: obj.contractAmount || balanceDefaults.contractAmount || { sum: 0, dollar: 0 },
+    contracts: Array.isArray(obj.contracts) ? obj.contracts : [],
     balanceTransactions: Array.isArray(obj.balanceTransactions)
       ? obj.balanceTransactions
       : balanceDefaults.balanceTransactions || [],
@@ -106,9 +122,14 @@ function Hisobot() {
   const [currencyToReceive, setCurrencyToReceive] = useState("dollar");
   const [currencyAlreadyReceived, setCurrencyAlreadyReceived] = useState("dollar");
   const [includeInAllWorkers, setIncludeInAllWorkers] = useState(false);
+  const [selectedContractId, setSelectedContractId] = useState("");
+  const [givenThisMonthAmount, setGivenThisMonthAmount] = useState("");
+  const [givenThisMonthPercent, setGivenThisMonthPercent] = useState("");
   const [balanceAmount, setBalanceAmount] = useState("");
   const [balanceCurrency, setBalanceCurrency] = useState("dollar");
   const [balanceMode, setBalanceMode] = useState("add");
+  const [contractNameInput, setContractNameInput] = useState("");
+  const [editingContractId, setEditingContractId] = useState(null);
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState("");
@@ -142,6 +163,7 @@ function Hisobot() {
   const [totalBalance, setTotalBalance] = useState({ sum: 0, dollar: 0 });
   const [initialBalance, setInitialBalance] = useState({ sum: 0, dollar: 0 });
   const [contractAmount, setContractAmount] = useState({ sum: 0, dollar: 0 });
+  const [contracts, setContracts] = useState([]);
   const [balanceTransactions, setBalanceTransactions] = useState([]);
   const [deletedBalanceTransactions, setDeletedBalanceTransactions] = useState([]);
   const [isBalanceHistoryOpen, setIsBalanceHistoryOpen] = useState(false);
@@ -320,6 +342,44 @@ function Hisobot() {
   const activeContractAmount = activeWorkerObject
     ? (activeWorkerObject.contractAmount || { sum: 0, dollar: 0 })
     : aggregatedContractAmount;
+  const getEffectiveContractsList = (contractsList, legacyContractAmount) => {
+    if (Array.isArray(contractsList) && contractsList.length > 0) {
+      return contractsList;
+    }
+    const legacy = [];
+    const dolAmt = parseFloat(legacyContractAmount?.dollar) || 0;
+    const sumAmt = parseFloat(legacyContractAmount?.sum) || 0;
+    if (dolAmt > 0) {
+      legacy.push({
+        id: "legacy-dollar",
+        name: t("shartnoma_summasi") || "Shartnoma",
+        amount: dolAmt,
+        currency: "dollar",
+        isLegacy: true,
+      });
+    }
+    if (sumAmt > 0) {
+      legacy.push({
+        id: "legacy-sum",
+        name: t("shartnoma_summasi") || "Shartnoma",
+        amount: sumAmt,
+        currency: "sum",
+        isLegacy: true,
+      });
+    }
+    return legacy;
+  };
+  const activeContracts = activeWorkerObject
+    ? getEffectiveContractsList(activeWorkerObject.contracts, activeWorkerObject.contractAmount)
+    : [
+        ...getEffectiveContractsList(contracts, contractAmount),
+        ...workerObjects.flatMap((obj) =>
+          getEffectiveContractsList(obj.contracts, obj.contractAmount).map((c) => ({
+            ...c,
+            objectName: obj.name,
+          })),
+        ),
+      ];
   const activeBalanceTransactions = activeWorkerObject
     ? (activeWorkerObject.balanceTransactions || [])
     : aggregatedBalanceTransactions;
@@ -350,6 +410,30 @@ function Hisobot() {
     updateScopedBalanceState("initialBalance", setInitialBalance, update, { sum: 0, dollar: 0 });
   const updateScopedContractAmount = (update) =>
     updateScopedBalanceState("contractAmount", setContractAmount, update, { sum: 0, dollar: 0 });
+  const updateScopedContracts = (nextContracts) => {
+    const cleanContracts = (Array.isArray(nextContracts) ? nextContracts : []).map((c) => {
+      const copy = { ...c };
+      delete copy.isLegacy;
+      return copy;
+    });
+    const nextTotals = computeContractTotals(cleanContracts);
+    if (activeWorkerObjectId === null) {
+      setContracts(cleanContracts);
+      setContractAmount(nextTotals);
+      return;
+    }
+    setWorkerObjects((objects) =>
+      objects.map((object) =>
+        object.id === activeWorkerObjectId
+          ? {
+              ...object,
+              contracts: cleanContracts,
+              contractAmount: nextTotals,
+            }
+          : object,
+      ),
+    );
+  };
   const updateScopedBalanceTransactions = (update) =>
     updateScopedBalanceState("balanceTransactions", setBalanceTransactions, update, []);
   const updateScopedDeletedBalanceTransactions = (update) =>
@@ -785,7 +869,7 @@ function Hisobot() {
               : 0;
           const historyCost = (curr.history || []).reduce(
             (hAcc, hCurr) =>
-              hCurr.currency === "sum"
+              !hCurr.isCurrentPaymentRecord && hCurr.currency === "sum"
                 ? hAcc + (parseAmount(hCurr.amount) || 0)
                 : hAcc,
             0,
@@ -806,7 +890,7 @@ function Hisobot() {
               : 0;
           const historyCost = (curr.history || []).reduce(
             (hAcc, hCurr) =>
-              hCurr.currency === "dollar"
+              !hCurr.isCurrentPaymentRecord && hCurr.currency === "dollar"
                 ? hAcc + (parseAmount(hCurr.amount) || 0)
                 : hAcc,
             0,
@@ -825,6 +909,7 @@ function Hisobot() {
     const total = statsWorkers.reduce((acc, curr) => {
       const currentCost = parseAmount(curr.amountToReceive);
       const historyCost = (curr.history || []).reduce((hAcc, hCurr) => {
+        if (hCurr.isCurrentPaymentRecord) return hAcc;
         const amount = parseAmount(hCurr.amount);
         return hAcc +
           (currencyDisplayMode === "sum"
@@ -847,33 +932,42 @@ function Hisobot() {
   };
 
   const getRemainingUnpaidDisplay = () => {
+    const getWorkerCurrentUnpaid = (w, targetCurrency = null) => {
+      if (w.isPaid) return 0;
+      const rem = Math.max(0, parseAmount(w.amountToReceive) - parseAmount(w.givenThisMonthAmount));
+      if (!targetCurrency) return rem;
+      return w.currencyToReceive === targetCurrency ? rem : 0;
+    };
+    const getWorkerHistoryUnpaid = (w, targetCurrency = null) =>
+      (w.history || []).reduce((hAcc, h) => {
+        if (h.type !== "monthly_salary" || h.isPaid) return hAcc;
+        const amt = parseAmount(h.amount);
+        if (!targetCurrency) {
+          return hAcc + (currencyDisplayMode === "sum"
+            ? convertToSum(amt, h.currency)
+            : convertToDollar(amt, h.currency));
+        }
+        return (h.currency || "dollar") === targetCurrency ? hAcc + amt : hAcc;
+      }, 0);
+
     if (currencyDisplayMode === "combined") {
       const unpaidSum = statsWorkers
-        .filter((w) => !w.isPaid)
-        .reduce((acc, curr) =>
-          acc + (curr.currencyToReceive === "sum" ? parseAmount(curr.amountToReceive) : 0),
-          0,
-        )
+        .reduce((acc, curr) => acc + getWorkerCurrentUnpaid(curr, "sum") + getWorkerHistoryUnpaid(curr, "sum"), 0)
         .toLocaleString();
       const unpaidDollar = statsWorkers
-        .filter((w) => !w.isPaid)
-        .reduce((acc, curr) =>
-          acc + (curr.currencyToReceive === "dollar" ? parseAmount(curr.amountToReceive) : 0),
-          0,
-        )
+        .reduce((acc, curr) => acc + getWorkerCurrentUnpaid(curr, "dollar") + getWorkerHistoryUnpaid(curr, "dollar"), 0)
         .toLocaleString();
       return `${unpaidDollar} $ / ${unpaidSum} ${t("som")}`;
     }
 
-    const total = statsWorkers
-      .filter((w) => !w.isPaid)
-      .reduce((acc, curr) => {
-        const amount = parseAmount(curr.amountToReceive);
-        return acc +
-          (currencyDisplayMode === "sum"
-            ? convertToSum(amount, curr.currencyToReceive)
-            : convertToDollar(amount, curr.currencyToReceive));
-      }, 0);
+    const total = statsWorkers.reduce((acc, curr) => {
+      const currentRem = getWorkerCurrentUnpaid(curr);
+      const convertedCurrent =
+        currencyDisplayMode === "sum"
+          ? convertToSum(currentRem, curr.currencyToReceive)
+          : convertToDollar(currentRem, curr.currencyToReceive);
+      return acc + convertedCurrent + getWorkerHistoryUnpaid(curr);
+    }, 0);
 
     return formatModeAmount(total, currencyDisplayMode);
   };
@@ -935,6 +1029,8 @@ function Hisobot() {
     if (sib) setInitialBalance(JSON.parse(sib));
     const sca = localStorage.getItem(`contractAmount_${storedUsername}`);
     if (sca) setContractAmount(JSON.parse(sca));
+    const scs = localStorage.getItem(`contracts_${storedUsername}`);
+    if (scs) setContracts(JSON.parse(scs));
     const sbt = localStorage.getItem(`balanceTransactions_${storedUsername}`);
     if (sbt) setBalanceTransactions(JSON.parse(sbt));
     const sdbt = localStorage.getItem(`deletedBalanceTransactions_${storedUsername}`);
@@ -985,6 +1081,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               if (data.totalBalance) setTotalBalance(data.totalBalance);
               if (data.initialBalance) setInitialBalance(data.initialBalance);
               if (data.contractAmount) setContractAmount(data.contractAmount);
+              if (Array.isArray(data.contracts)) setContracts(data.contracts);
               if (Array.isArray(data.balanceTransactions)) setBalanceTransactions(data.balanceTransactions);
               if (Array.isArray(data.deletedBalanceTransactions)) setDeletedBalanceTransactions(data.deletedBalanceTransactions);
               if (Array.isArray(data.workerObjects)) setWorkerObjects(normalizeWorkerObjects(
@@ -1013,6 +1110,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           if (d.totalBalance) setTotalBalance(d.totalBalance);
           if (d.initialBalance) setInitialBalance(d.initialBalance);
           if (d.contractAmount) setContractAmount(d.contractAmount);
+          if (Array.isArray(d.contracts)) setContracts(d.contracts);
           if (Array.isArray(d.balanceTransactions)) setBalanceTransactions(d.balanceTransactions);
           if (Array.isArray(d.deletedBalanceTransactions)) setDeletedBalanceTransactions(d.deletedBalanceTransactions);
           if (d.projectFiles?.length) setProjectFiles(d.projectFiles);
@@ -1062,6 +1160,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     localStorage.setItem(`totalBalance_${username}`, JSON.stringify(totalBalance));
     localStorage.setItem(`initialBalance_${username}`, JSON.stringify(initialBalance));
     localStorage.setItem(`contractAmount_${username}`, JSON.stringify(contractAmount));
+    localStorage.setItem(`contracts_${username}`, JSON.stringify(contracts));
     localStorage.setItem(`balanceTransactions_${username}`, JSON.stringify(balanceTransactions));
     localStorage.setItem(`deletedBalanceTransactions_${username}`, JSON.stringify(deletedBalanceTransactions));
     localStorage.setItem(`projects_${username}`, JSON.stringify(projectFiles));
@@ -1071,7 +1170,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     localStorage.setItem(`currencyDisplayMode_${username}`, currencyDisplayMode);
     localStorage.setItem(`dollarRate_${username}`, JSON.stringify(dollarRate));
     localStorage.setItem(`activeFilter_${username}`, activeFilter);
-  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, activeFilter, cloudLoadComplete, isAssistant]);
+  }, [workers, totalBalance, initialBalance, contractAmount, contracts, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, activeFilter, cloudLoadComplete, isAssistant]);
 
   // 2. Cloud Save Effect (Synced & Debounced)
   useEffect(() => {
@@ -1088,6 +1187,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     totalBalance,
     initialBalance,
     contractAmount,
+    contracts,
     balanceTransactions,
     deletedBalanceTransactions,
     projectFiles,
@@ -1112,6 +1212,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         totalBalance,
         initialBalance,
         contractAmount,
+        contracts,
         balanceTransactions,
         deletedBalanceTransactions,
         projectFiles,
@@ -1130,6 +1231,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           totalBalance,
           initialBalance,
           contractAmount,
+          contracts,
           balanceTransactions,
           deletedBalanceTransactions,
         }],
@@ -1162,7 +1264,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     }, 2500);
 
     return () => clearTimeout(timer);
-  }, [workers, totalBalance, initialBalance, contractAmount, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, activeFilter, cloudLoadComplete, isAssistant]);
+  }, [workers, totalBalance, initialBalance, contractAmount, contracts, balanceTransactions, deletedBalanceTransactions, projectFiles, officeBranches, workerObjects, username, globalWorkerEmail, currencyDisplayMode, dollarRate, activeFilter, cloudLoadComplete, isAssistant]);
 
   // --- END SYNC LOGIC ---
 
@@ -1201,6 +1303,9 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setCurrencyToReceive("dollar");
     setCurrencyAlreadyReceived("dollar");
     setIncludeInAllWorkers(false);
+    setSelectedContractId("");
+    setGivenThisMonthAmount("");
+    setGivenThisMonthPercent("");
     setCurrentWork("");
     setWorkPercent("");
     setIsOtherWork(false);
@@ -1220,17 +1325,37 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setBalanceAmount("");
     setBalanceCurrency("dollar");
     setBalanceMode("add");
+    setContractNameInput("");
+    setEditingContractId(null);
   };
 
-  const saveForUndo = () => {
+  const finalizePendingWorkerDelete = (pending) => {
+    if (!pending?.workerId || !username || isAssistant) return;
+    deleteWorkerRelatedData(username, pending.workerId, {
+      workerCode: pending.workerCode,
+    }).catch((error) => {
+      console.warn("Deferred worker cleanup failed (non-critical):", error);
+    });
+  };
+
+  const saveForUndo = (extra = {}) => {
+    if (undoState?.pendingPermanentWorkerDelete) {
+      finalizePendingWorkerDelete(undoState.pendingPermanentWorkerDelete);
+    }
     setUndoState({
       workers: JSON.parse(JSON.stringify(currentWorkers)),
+      allWorkers: JSON.parse(JSON.stringify(workers)),
+      allWorkerObjects: JSON.parse(JSON.stringify(workerObjects)),
       workerObjectId: activeWorkerObjectId,
       totalBalance: { ...activeTotalBalance },
       initialBalance: { ...activeInitialBalance },
       contractAmount: { ...activeContractAmount },
+      contracts: JSON.parse(
+        JSON.stringify(activeWorkerObject ? (activeWorkerObject.contracts || []) : contracts),
+      ),
       balanceTransactions: JSON.parse(JSON.stringify(activeBalanceTransactions)),
       deletedBalanceTransactions: JSON.parse(JSON.stringify(activeDeletedBalanceTransactions)),
+      ...extra,
     });
   };
 
@@ -1242,7 +1367,15 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     if (!undoState) return;
     if (undoState.workerObjectId === null) {
       setWorkers(undoState.workers);
+      if (undoState.allWorkerObjects) setWorkerObjects(undoState.allWorkerObjects);
+      setTotalBalance(undoState.totalBalance);
+      setInitialBalance(undoState.initialBalance);
+      if (undoState.contractAmount) setContractAmount(undoState.contractAmount);
+      if (undoState.contracts) setContracts(undoState.contracts);
+      setBalanceTransactions(undoState.balanceTransactions || []);
+      setDeletedBalanceTransactions(undoState.deletedBalanceTransactions || []);
     } else {
+      if (undoState.allWorkers) setWorkers(undoState.allWorkers);
       setWorkerObjects((currentObjects) =>
         currentObjects.map((object) =>
           object.id === undoState.workerObjectId
@@ -1252,19 +1385,13 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 totalBalance: undoState.totalBalance,
                 initialBalance: undoState.initialBalance,
                 contractAmount: undoState.contractAmount || { sum: 0, dollar: 0 },
+                contracts: undoState.contracts || [],
                 balanceTransactions: undoState.balanceTransactions || [],
                 deletedBalanceTransactions: undoState.deletedBalanceTransactions || [],
               }
             : object,
         ),
       );
-    }
-    if (undoState.workerObjectId === null) {
-      setTotalBalance(undoState.totalBalance);
-      setInitialBalance(undoState.initialBalance);
-      if (undoState.contractAmount) setContractAmount(undoState.contractAmount);
-      setBalanceTransactions(undoState.balanceTransactions || []);
-      setDeletedBalanceTransactions(undoState.deletedBalanceTransactions || []);
     }
     setUndoState(null);
     setShowPerformUndoConfirm(false);
@@ -1275,8 +1402,189 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   };
 
   const confirmDismissUndo = () => {
+    if (undoState?.pendingPermanentWorkerDelete) {
+      finalizePendingWorkerDelete(undoState.pendingPermanentWorkerDelete);
+    }
     setUndoState(null);
     setShowUndoConfirm(false);
+  };
+
+  const formatCalcNumber = (num) => {
+    if (!Number.isFinite(num)) return "";
+    const rounded = Math.round(num * 100) / 100;
+    return String(rounded);
+  };
+
+  const standardPercentOptions = [
+    "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%",
+    "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%",
+  ];
+
+  const getContractAmountInCurrency = (contract, targetCurrency) => {
+    if (!contract) return 0;
+    const amt = parseFloat(contract.amount) || 0;
+    if (amt <= 0) return 0;
+    const contractCur = contract.currency || "dollar";
+    if (contractCur === targetCurrency) return amt;
+    if (targetCurrency === "sum") return amt * (dollarRate || 12000);
+    return dollarRate > 0 ? amt / dollarRate : 0;
+  };
+
+  const applyCalculatedWorkPercent = (pctNum) => {
+    if (!Number.isFinite(pctNum) || pctNum <= 0) {
+      setWorkPercent("");
+      setIsOtherWorkPercent(false);
+      setCustomWorkPercent("");
+      return;
+    }
+    const rounded = Math.round(pctNum * 100) / 100;
+    const formatted = `${rounded}%`;
+    if (standardPercentOptions.includes(formatted)) {
+      setWorkPercent(formatted);
+      setIsOtherWorkPercent(false);
+      setCustomWorkPercent("");
+    } else {
+      setWorkPercent("Boshqasi");
+      setIsOtherWorkPercent(true);
+      setCustomWorkPercent(String(rounded));
+    }
+  };
+
+  const getNumericWorkPercent = (selVal, otherFlag, customVal) => {
+    const raw = otherFlag ? customVal : selVal;
+    return parseFloat(String(raw || "").replace("%", "").trim()) || 0;
+  };
+
+  const syncGivenPercentFromAmount = (givenAmtStr, totalDueStr) => {
+    const totalDue = parseFloat(totalDueStr) || 0;
+    const givenAmt = parseFloat(givenAmtStr) || 0;
+    if (totalDue > 0 && givenAmt > 0) {
+      setGivenThisMonthPercent(formatCalcNumber((givenAmt / totalDue) * 100));
+    } else if (!givenAmtStr) {
+      setGivenThisMonthPercent("");
+    }
+  };
+
+  const handleContractSelectionChange = (nextContractId) => {
+    setSelectedContractId(nextContractId);
+    const contract = activeContracts.find((c) => String(c.id) === String(nextContractId));
+    if (!contract) return;
+
+    const currentAmt = parseFloat(amountToReceive) || 0;
+    const currentPct = getNumericWorkPercent(workPercent, isOtherWorkPercent, customWorkPercent);
+
+    if (currentAmt > 0) {
+      const contractInCurr = getContractAmountInCurrency(contract, currencyToReceive);
+      if (contractInCurr > 0) {
+        applyCalculatedWorkPercent((currentAmt / contractInCurr) * 100);
+      }
+    } else if (currentPct > 0) {
+      const targetCurr = contract.currency || "dollar";
+      setCurrencyToReceive(targetCurr);
+      const computedAmt = ((parseFloat(contract.amount) || 0) * currentPct) / 100;
+      const amtStr = normalizeAmountString(formatCalcNumber(computedAmt));
+      setAmountToReceive(amtStr);
+      syncGivenPercentFromAmount(givenThisMonthAmount, amtStr);
+    } else {
+      setCurrencyToReceive(contract.currency || "dollar");
+    }
+  };
+
+  const handleAmountToReceiveInput = (rawValue) => {
+    const normalized = normalizeAmountString(rawValue);
+    setAmountToReceive(normalized);
+
+    const contract = activeContracts.find((c) => String(c.id) === String(selectedContractId));
+    if (contract) {
+      const contractInCurr = getContractAmountInCurrency(contract, currencyToReceive);
+      const amt = parseFloat(normalized) || 0;
+      if (contractInCurr > 0 && amt > 0) {
+        applyCalculatedWorkPercent((amt / contractInCurr) * 100);
+      } else if (!normalized) {
+        setWorkPercent("");
+        setIsOtherWorkPercent(false);
+        setCustomWorkPercent("");
+      }
+    }
+
+    const totalDue = parseFloat(normalized) || 0;
+    const givenAmt = parseFloat(givenThisMonthAmount) || 0;
+    if (totalDue > 0 && givenAmt > 0) {
+      setGivenThisMonthPercent(formatCalcNumber((givenAmt / totalDue) * 100));
+    } else if (totalDue > 0 && parseFloat(givenThisMonthPercent) > 0) {
+      const computedGiven = (totalDue * parseFloat(givenThisMonthPercent)) / 100;
+      setGivenThisMonthAmount(normalizeAmountString(formatCalcNumber(computedGiven)));
+    }
+  };
+
+  const handleCurrencyToReceiveSelect = (nextCurrency) => {
+    setCurrencyToReceive(nextCurrency);
+    const contract = activeContracts.find((c) => String(c.id) === String(selectedContractId));
+    const currentAmt = parseFloat(amountToReceive) || 0;
+    if (contract && currentAmt > 0) {
+      const contractInCurr = getContractAmountInCurrency(contract, nextCurrency);
+      if (contractInCurr > 0) {
+        applyCalculatedWorkPercent((currentAmt / contractInCurr) * 100);
+      }
+    }
+  };
+
+  const handleWorkPercentSelect = (val) => {
+    setWorkPercent(val);
+    const other = val === "Boshqasi";
+    setIsOtherWorkPercent(other);
+    if (!other) {
+      const contract = activeContracts.find((c) => String(c.id) === String(selectedContractId));
+      if (contract) {
+        const pct = parseFloat(String(val).replace("%", "")) || 0;
+        const contractInCurr = getContractAmountInCurrency(contract, currencyToReceive);
+        if (pct > 0 && contractInCurr > 0) {
+          const computedAmt = (contractInCurr * pct) / 100;
+          const amtStr = normalizeAmountString(formatCalcNumber(computedAmt));
+          setAmountToReceive(amtStr);
+          syncGivenPercentFromAmount(givenThisMonthAmount, amtStr);
+        } else if (!val) {
+          setAmountToReceive("");
+        }
+      }
+    }
+  };
+
+  const handleCustomWorkPercentInput = (val) => {
+    setCustomWorkPercent(val);
+    const contract = activeContracts.find((c) => String(c.id) === String(selectedContractId));
+    if (contract) {
+      const pct = parseFloat(String(val).replace("%", "")) || 0;
+      const contractInCurr = getContractAmountInCurrency(contract, currencyToReceive);
+      if (pct > 0 && contractInCurr > 0) {
+        const computedAmt = (contractInCurr * pct) / 100;
+        const amtStr = normalizeAmountString(formatCalcNumber(computedAmt));
+        setAmountToReceive(amtStr);
+        syncGivenPercentFromAmount(givenThisMonthAmount, amtStr);
+      } else if (val === "") {
+        setAmountToReceive("");
+      }
+    }
+  };
+
+  const handleGivenThisMonthAmountInput = (rawValue) => {
+    const normalized = normalizeAmountString(rawValue);
+    setGivenThisMonthAmount(normalized);
+    syncGivenPercentFromAmount(normalized, amountToReceive);
+  };
+
+  const handleGivenThisMonthPercentInput = (rawValue) => {
+    setGivenThisMonthPercent(rawValue);
+    const pct = parseFloat(String(rawValue).replace("%", "")) || 0;
+    const totalDue = parseFloat(amountToReceive) || 0;
+    if (rawValue === "" || pct <= 0) {
+      setGivenThisMonthAmount("");
+      return;
+    }
+    if (totalDue > 0) {
+      const computedAmt = (totalDue * pct) / 100;
+      setGivenThisMonthAmount(normalizeAmountString(formatCalcNumber(computedAmt)));
+    }
   };
 
   const handleWorkerNameChange = (e) => {
@@ -1337,6 +1645,21 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         return;
       }
     }
+    const normalizedGiven = normalizeAmountString(givenThisMonthAmount);
+    const givenNum = parseFloat(normalizedGiven) || 0;
+    const dueNum = parseFloat(normalizedAmountToReceive) || 0;
+    const finalGivenPercent = givenThisMonthPercent
+      ? (String(givenThisMonthPercent).includes("%")
+          ? String(givenThisMonthPercent)
+          : `${givenThisMonthPercent}%`)
+      : dueNum > 0 && givenNum > 0
+        ? `${formatCalcNumber((givenNum / dueNum) * 100)}%`
+        : "";
+    const selectedContractObj = activeContracts.find(
+      (c) => String(c.id) === String(selectedContractId),
+    );
+    const finalContractName = selectedContractObj?.name || "";
+
     if (editMode && currentWorker?.assistantRecordId) {
       if (isAssistant && currentWorker.createdByEmail !== username) return;
       const currentWorkerData = { ...currentWorker };
@@ -1357,6 +1680,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           workPercent: finalPercent,
           prevWork: finalPrevWork,
           prevWorkPercent: finalPrevPercent,
+          givenThisMonthAmount: normalizedGiven,
+          givenThisMonthPercent: finalGivenPercent,
+          contractId: selectedContractId,
+          contractName: finalContractName,
           includeInAllWorkers,
         }),
         createdAt: currentWorker?.createdAt || new Date().toISOString(),
@@ -1387,6 +1714,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         workPercent: finalPercent,
         prevWork: finalPrevWork,
         prevWorkPercent: finalPrevPercent,
+        givenThisMonthAmount: activeWorkerObjectId !== null ? normalizedGiven : "",
+        givenThisMonthPercent: activeWorkerObjectId !== null ? finalGivenPercent : "",
+        contractId: activeWorkerObjectId !== null ? selectedContractId : "",
+        contractName: activeWorkerObjectId !== null ? finalContractName : "",
         includeInAllWorkers: activeWorkerObjectId !== null ? includeInAllWorkers : false,
         createdAt: new Date().toISOString(),
         isPaid: false,
@@ -1411,6 +1742,24 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
     if (editMode) {
       saveForUndo();
+      if (activeWorkerObjectId !== null && currentWorker && !currentWorker.isPaid) {
+        const oldGiven = parseFloat(currentWorker.givenThisMonthAmount) || 0;
+        const oldCurr = currentWorker.currencyToReceive || "dollar";
+        if (oldCurr === currencyToReceive) {
+          if (givenNum !== oldGiven) {
+            updateScopedTotalBalance((prev) => ({
+              ...prev,
+              [currencyToReceive]: (prev[currencyToReceive] || 0) - (givenNum - oldGiven),
+            }));
+          }
+        } else if (oldGiven > 0 || givenNum > 0) {
+          updateScopedTotalBalance((prev) => ({
+            ...prev,
+            [oldCurr]: (prev[oldCurr] || 0) + oldGiven,
+            [currencyToReceive]: (prev[currencyToReceive] || 0) - givenNum,
+          }));
+        }
+      }
       const updatedFields = {
         workerName,
         ...(activeWorkerObjectId !== null && {
@@ -1424,6 +1773,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           workPercent: finalPercent,
           prevWork: finalPrevWork,
           prevWorkPercent: finalPrevPercent,
+          givenThisMonthAmount: normalizedGiven,
+          givenThisMonthPercent: finalGivenPercent,
+          contractId: selectedContractId,
+          contractName: finalContractName,
           includeInAllWorkers,
         }),
         workerCode: trimmedWorkerCode
@@ -1466,6 +1819,12 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       }
     } else {
       saveForUndo();
+      if (activeWorkerObjectId !== null && givenNum > 0) {
+        updateScopedTotalBalance((prev) => ({
+          ...prev,
+          [currencyToReceive]: (prev[currencyToReceive] || 0) - givenNum,
+        }));
+      }
       const newWorkerId = workerIdForCode;
       const newWorker = {
         id: newWorkerId,
@@ -1480,7 +1839,13 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         workPercent: finalPercent,
         prevWork: finalPrevWork,
         prevWorkPercent: finalPrevPercent,
-        ...(activeWorkerObjectId !== null && { includeInAllWorkers }),
+        ...(activeWorkerObjectId !== null && {
+          givenThisMonthAmount: normalizedGiven,
+          givenThisMonthPercent: finalGivenPercent,
+          contractId: selectedContractId,
+          contractName: finalContractName,
+          includeInAllWorkers,
+        }),
         createdAt: new Date().toISOString(),
         isPaid: false,
         history: [],
@@ -1559,6 +1924,18 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         : worker.currencyAlreadyReceived,
     );
     setIncludeInAllWorkers(Boolean(worker.includeInAllWorkers));
+    setSelectedContractId(worker.contractId || "");
+    const normalizedGiven = normalizeAmountString(worker.givenThisMonthAmount || "");
+    setGivenThisMonthAmount(normalizedGiven);
+    if (worker.givenThisMonthPercent) {
+      setGivenThisMonthPercent(String(worker.givenThisMonthPercent).replace("%", ""));
+    } else if (parseAmount(worker.amountToReceive) > 0 && parseAmount(normalizedGiven) > 0) {
+      setGivenThisMonthPercent(
+        formatCalcNumber((parseAmount(normalizedGiven) / parseAmount(worker.amountToReceive)) * 100),
+      );
+    } else {
+      setGivenThisMonthPercent("");
+    }
 
     // Set work fields
     const workOptions = ["Dizayn", "Plan", "Barchasi"];
@@ -1670,7 +2047,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
           try {
             if (activeWorkerObjectId === null) {
-              await saveBossCabinet(username, {
+              /* await saveBossCabinet(username, {
                 workers: nextWorkers,
                 workerObjects: nextWorkerObjects,
               });
@@ -1679,6 +2056,14 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 workerCode: worker?.workerCode,
                 workers: nextWorkers,
                 workerObjects: nextWorkerObjects,
+              });
+              setWorkers(nextWorkers);
+              setWorkerObjects(nextWorkerObjects); */
+              saveForUndo({
+                pendingPermanentWorkerDelete: {
+                  workerId: deleteWorkerId,
+                  workerCode: worker?.workerCode,
+                },
               });
               setWorkers(nextWorkers);
               setWorkerObjects(nextWorkerObjects);
@@ -1793,110 +2178,182 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       return;
     }
 
-    // Update balance: if marking paid, subtract. If unmarking, add back.
-    const amount = parseFloat(worker.amountToReceive || 0);
-    const currency = worker.currencyToReceive;
+    // Update balance: if marking paid, subtract remaining unpaid amount. If unmarking, add back.
+    const totalDue = parseFloat(worker.amountToReceive || 0);
+    const givenAlready = parseFloat(worker.givenThisMonthAmount || 0);
+    const amount = Math.max(0, totalDue - givenAlready);
+    const currency = worker.currencyToReceive || "dollar";
 
     updateScopedTotalBalance((prev) => ({
       ...prev,
-      [currency]: newIsPaid ? prev[currency] - amount : prev[currency] + amount,
+      [currency]: newIsPaid ? (prev[currency] || 0) - amount : (prev[currency] || 0) + amount,
     }));
 
+    const buildToggledHistory = (w) => {
+      const existingHistory = Array.isArray(w.history) ? w.history : [];
+      if (newIsPaid) {
+        const paymentEntry = {
+          amount: normalizeAmountString(w.amountToReceive) || "0",
+          currency: w.currencyToReceive || "dollar",
+          date: new Date().toISOString().split("T")[0],
+          type: "paid",
+          isCurrentPaymentRecord: true,
+          work: w.currentWork || "",
+          percent: w.workPercent || "",
+          objectName: activeWorkerObject?.name || "",
+        };
+        return [...existingHistory, paymentEntry];
+      }
+      const lastPaidIdx = [...existingHistory]
+        .reverse()
+        .findIndex((h) => h.type === "paid");
+      if (lastPaidIdx !== -1) {
+        const removeIdx = existingHistory.length - 1 - lastPaidIdx;
+        return existingHistory.filter((_, idx) => idx !== removeIdx);
+      }
+      return existingHistory;
+    };
+
     updateCurrentWorkers(
-      currentWorkers.map((w) => {
-        if (w.id !== id) return w;
-        const existingHistory = Array.isArray(w.history) ? w.history : [];
-        let nextHistory = existingHistory;
-        if (newIsPaid) {
-          const paymentEntry = {
-            amount: normalizeAmountString(w.amountToReceive) || "0",
-            currency: w.currencyToReceive || "dollar",
-            date: new Date().toISOString().split("T")[0],
-            type: "paid",
-            work: w.currentWork || "",
-            percent: w.workPercent || "",
-            objectName: activeWorkerObject?.name || "",
-          };
-          nextHistory = [...existingHistory, paymentEntry];
-        } else {
-          const lastPaidIdx = [...existingHistory]
-            .reverse()
-            .findIndex((h) => h.type === "paid");
-          if (lastPaidIdx !== -1) {
-            const removeIdx = existingHistory.length - 1 - lastPaidIdx;
-            nextHistory = existingHistory.filter((_, idx) => idx !== removeIdx);
-          }
-        }
-        return { ...w, isPaid: newIsPaid, history: nextHistory };
-      }),
+      currentWorkers.map((w) =>
+        w.id === id ? { ...w, isPaid: newIsPaid, history: buildToggledHistory(w) } : w,
+      ),
     );
 
     if (activeWorkerObjectId !== null && worker.includeInAllWorkers) {
       setWorkers((prev) =>
-        prev.map((w) => {
-          if (String(w.id) !== String(id)) return w;
-          const existingHistory = Array.isArray(w.history) ? w.history : [];
-          let nextHistory = existingHistory;
-          if (newIsPaid) {
-            const paymentEntry = {
-              amount: normalizeAmountString(worker.amountToReceive) || "0",
-              currency: worker.currencyToReceive || "dollar",
-              date: new Date().toISOString().split("T")[0],
-              type: "paid",
-              work: worker.currentWork || "",
-              percent: worker.workPercent || "",
-              objectName: activeWorkerObject?.name || "",
-            };
-            nextHistory = [...existingHistory, paymentEntry];
-          } else {
-            const lastPaidIdx = [...existingHistory]
-              .reverse()
-              .findIndex((h) => h.type === "paid");
-            if (lastPaidIdx !== -1) {
-              const removeIdx = existingHistory.length - 1 - lastPaidIdx;
-              nextHistory = existingHistory.filter((_, idx) => idx !== removeIdx);
-            }
-          }
-          return { ...w, isPaid: newIsPaid, history: nextHistory };
-        }),
+        prev.map((w) =>
+          String(w.id) === String(id)
+            ? { ...w, isPaid: newIsPaid, history: buildToggledHistory({ ...worker, history: w.history }) }
+            : w,
+        ),
+      );
+    }
+  };
+
+  const handleToggleHistoryPaid = (workerId, historyIndex) => {
+    const worker = currentWorkers.find((w) => w.id === workerId);
+    if (!worker || isAssistant || worker.assistantRecordId) return;
+    const historyList = Array.isArray(worker.history) ? worker.history : [];
+    const targetItem = historyList[historyIndex];
+    if (!targetItem || targetItem.type !== "monthly_salary") return;
+
+    saveForUndo();
+    const newIsPaid = !targetItem.isPaid;
+    const amt = parseAmount(targetItem.amount);
+    const cur = targetItem.currency || "dollar";
+    const todayStr = new Date().toISOString().split("T")[0];
+
+    updateScopedTotalBalance((prev) => ({
+      ...prev,
+      [cur]: newIsPaid ? (prev[cur] || 0) - amt : (prev[cur] || 0) + amt,
+    }));
+
+    const updateHistoryItem = (list) =>
+      (Array.isArray(list) ? list : []).map((h, idx) =>
+        idx === historyIndex || (targetItem.id && h.id === targetItem.id)
+          ? { ...h, isPaid: newIsPaid, paidDate: newIsPaid ? todayStr : "" }
+          : h,
+      );
+
+    updateCurrentWorkers(
+      currentWorkers.map((w) =>
+        w.id === workerId ? { ...w, history: updateHistoryItem(w.history) } : w,
+      ),
+    );
+
+    if (activeWorkerObjectId !== null && worker.includeInAllWorkers) {
+      setWorkers((prev) =>
+        prev.map((w) =>
+          String(w.id) === String(workerId)
+            ? { ...w, history: updateHistoryItem(w.history) }
+            : w,
+        ),
       );
     }
   };
 
   const handleNextMonth = (id) => {
     saveForUndo(); // Save state before archiving
+    const todayStr = new Date().toISOString().split("T")[0];
+    const objectName = workerObjects.find((object) => object.id === activeWorkerObjectId)?.name || "";
+
+    const rollWorker = (w) => {
+      const totalDue = parseAmount(w.amountToReceive);
+      const givenAmt = parseAmount(w.givenThisMonthAmount);
+      const unpaidAmt = w.isPaid ? 0 : Math.max(0, totalDue - givenAmt);
+      const givenPct =
+        totalDue > 0 && givenAmt > 0
+          ? Math.round((givenAmt / totalDue) * 10000) / 100
+          : parseFloat(String(w.givenThisMonthPercent || "").replace("%", "")) || 0;
+
+      const projectItem = {
+        amount: w.amountAlreadyReceived || "0",
+        currency: w.currencyAlreadyReceived || "sum",
+        date: w.dateAlreadyReceived || todayStr,
+        type: "project_completed", // Standard type for history list in detail modal
+        work: w.currentWork || t("yo'q"),
+        percent: w.workPercent || "0%",
+        objectName,
+        received: w.amountAlreadyReceived || "0",
+        receivedCurrency: w.currencyAlreadyReceived || "sum",
+      };
+
+      const nextHistory = [...(w.history || []), projectItem];
+      if (!w.isPaid && unpaidAmt > 0) {
+        nextHistory.push({
+          id: `ms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          type: "monthly_salary",
+          isPaid: false,
+          amount: normalizeAmountString(String(Math.round(unpaidAmt * 100) / 100)),
+          totalAmount: normalizeAmountString(w.amountToReceive) || "0",
+          givenAmount: givenAmt > 0 ? normalizeAmountString(String(Math.round(givenAmt * 100) / 100)) : "0",
+          givenPercent: givenPct > 0 ? `${givenPct}%` : "0%",
+          currency: w.currencyToReceive || "dollar",
+          date: w.dateToGive || todayStr,
+          archivedAt: todayStr,
+          work: w.currentWork || "",
+          percent: w.workPercent || "",
+          objectName,
+          contractName: w.contractName || "",
+        });
+      }
+
+      const rolledAmountReceived = w.isPaid
+        ? normalizeAmountString(w.amountToReceive) || "0"
+        : givenAmt > 0
+          ? normalizeAmountString(String(Math.round(givenAmt * 100) / 100))
+          : "0";
+
+      return {
+        ...w,
+        history: nextHistory,
+        amountAlreadyReceived: rolledAmountReceived,
+        currencyAlreadyReceived: w.currencyToReceive || "dollar",
+        dateAlreadyReceived: todayStr,
+        amountToReceive: "",
+        givenThisMonthAmount: "",
+        givenThisMonthPercent: "",
+        contractId: "",
+        contractName: "",
+        prevWork: w.currentWork,
+        prevWorkPercent: w.workPercent,
+        currentWork: "",
+        workPercent: "",
+        isPaid: false,
+      };
+    };
+
+    const targetWorker = currentWorkers.find((w) => w.id === id);
     updateCurrentWorkers(
-      currentWorkers.map((w) => {
-        if (w.id !== id) return w;
-
-        // Rotate: old alreadyReceived goes to history, current amountToReceive becomes alreadyReceived
-        const newHistoryItem = {
-          amount: w.amountAlreadyReceived || "0",
-          currency: w.currencyAlreadyReceived || "sum",
-          date: w.dateAlreadyReceived || new Date().toISOString().split("T")[0],
-          type: "project_completed", // Standard type for history list in detail modal
-          work: w.currentWork || t("yo'q"),
-          percent: w.workPercent || "0%",
-          objectName: workerObjects.find((object) => object.id === activeWorkerObjectId)?.name || "",
-          received: w.amountAlreadyReceived || "0",
-          receivedCurrency: w.currencyAlreadyReceived || "sum",
-        };
-
-        return {
-          ...w,
-          history: [...(w.history || []), newHistoryItem],
-          amountAlreadyReceived: w.amountToReceive,
-          currencyAlreadyReceived: w.currencyToReceive,
-          dateAlreadyReceived: new Date().toISOString().split("T")[0], // Today's date for the transition
-          amountToReceive: "", // Reset for new month
-          prevWork: w.currentWork,
-          prevWorkPercent: w.workPercent,
-          currentWork: "",
-          workPercent: "",
-          isPaid: false, // Reset payment status for new month
-        };
-      }),
+      currentWorkers.map((w) => (w.id === id ? rollWorker(w) : w)),
     );
+
+    if (activeWorkerObjectId !== null && targetWorker?.includeInAllWorkers) {
+      setWorkers((prev) =>
+        prev.map((w) => (String(w.id) === String(id) ? rollWorker(w) : w)),
+      );
+    }
   };
 
   const toggleHistory = (id) => {
@@ -2021,24 +2478,76 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setPendingBalanceAction(null);
   };
 
-  const handleSaveContract = () => {
+  const handleAddOrUpdateContract = (shouldClose = false) => {
     const newAmount = parseFloat(balanceAmount || 0);
-    if (!Number.isFinite(newAmount) || newAmount < 0) return;
+    if (balanceAmount.trim() === "" || !Number.isFinite(newAmount) || newAmount < 0) return;
     saveForUndo();
 
-    if (balanceCurrency === "all") {
-      updateScopedContractAmount({
-        sum: newAmount,
-        dollar: newAmount,
-      });
+    const targetCurrency = balanceCurrency === "all" ? "dollar" : balanceCurrency;
+    const baseContracts = activeContracts.filter((c) => !c.objectName || activeWorkerObjectId !== null);
+    const trimmedName = contractNameInput.trim();
+
+    let nextContracts;
+    if (editingContractId) {
+      nextContracts = baseContracts.map((c) =>
+        String(c.id) === String(editingContractId)
+          ? {
+              ...c,
+              name: trimmedName || c.name || (t("contract_default_name") || "Shartnoma"),
+              amount: newAmount,
+              currency: targetCurrency,
+            }
+          : c,
+      );
     } else {
-      updateScopedContractAmount((prev) => ({
-        ...prev,
-        [balanceCurrency]: newAmount,
-      }));
+      const nextName =
+        trimmedName || `${t("contract_default_name") || "Shartnoma"} #${baseContracts.length + 1}`;
+      nextContracts = [
+        ...baseContracts,
+        {
+          id: String(Date.now()),
+          name: nextName,
+          amount: newAmount,
+          currency: targetCurrency,
+          createdAt: new Date().toISOString(),
+        },
+      ];
     }
 
-    handleBalansModalClose();
+    updateScopedContracts(nextContracts);
+    setContractNameInput("");
+    setBalanceAmount("");
+    setEditingContractId(null);
+    if (shouldClose) {
+      handleBalansModalClose();
+    }
+  };
+
+  const handleEditContractClick = (contract) => {
+    setEditingContractId(contract.id);
+    setContractNameInput(contract.name || "");
+    setBalanceAmount(String(contract.amount ?? ""));
+    setBalanceCurrency(contract.currency || "dollar");
+  };
+
+  const handleDeleteContract = (contractId) => {
+    saveForUndo();
+    const baseContracts = activeContracts.filter((c) => !c.objectName || activeWorkerObjectId !== null);
+    const nextContracts = baseContracts.filter((c) => String(c.id) !== String(contractId));
+    updateScopedContracts(nextContracts);
+    if (String(editingContractId) === String(contractId)) {
+      setEditingContractId(null);
+      setContractNameInput("");
+      setBalanceAmount("");
+    }
+  };
+
+  const handleSaveContract = () => {
+    if (balanceAmount.trim() === "" && !editingContractId) {
+      handleBalansModalClose();
+      return;
+    }
+    handleAddOrUpdateContract(true);
   };
 
   const handleUpdateBalans = () => {
@@ -2066,7 +2575,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         const currentCost = parseFloat(worker.amountToReceive) || 0;
         const historyCost = (worker.history || []).reduce(
           (hAcc, hCurr) =>
-            hCurr.currency === curr
+            !hCurr.isCurrentPaymentRecord && hCurr.currency === curr
               ? hAcc + (parseFloat(hCurr.amount) || 0)
               : hAcc,
           0,
@@ -2269,6 +2778,8 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           workers: workers.map(createNewWorkerObjectCopy),
           totalBalance: { sum: 0, dollar: 0 },
           initialBalance: { sum: 0, dollar: 0 },
+          contractAmount: { sum: 0, dollar: 0 },
+          contracts: [],
           balanceTransactions: [],
           deletedBalanceTransactions: [],
         },
@@ -2837,6 +3348,35 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                               <span className="small-date">
                                 {t("sana")}: {worker.dateToGive}
                               </span>
+                              {!worker.isPaid && parseAmount(worker.givenThisMonthAmount) > 0 && (() => {
+                                const givenAmt = parseAmount(worker.givenThisMonthAmount);
+                                const givenDisp =
+                                  currencyDisplayMode === "sum"
+                                    ? `${convertToSum(givenAmt, worker.currencyToReceive).toLocaleString()} ${t("som")}`
+                                    : currencyDisplayMode === "dollar"
+                                    ? `${convertToDollar(givenAmt, worker.currencyToReceive).toLocaleString()} $`
+                                    : `${givenAmt.toLocaleString()} ${worker.currencyToReceive === "sum" ? t("som") : "$"}`;
+                                const remAmt = Math.max(0, toReceiveAmount - givenAmt);
+                                const remDisp =
+                                  currencyDisplayMode === "sum"
+                                    ? `${convertToSum(remAmt, worker.currencyToReceive).toLocaleString()} ${t("som")}`
+                                    : currencyDisplayMode === "dollar"
+                                    ? `${convertToDollar(remAmt, worker.currencyToReceive).toLocaleString()} $`
+                                    : `${remAmt.toLocaleString()} ${worker.currencyToReceive === "sum" ? t("som") : "$"}`;
+                                const givenPctLabel =
+                                  worker.givenThisMonthPercent ||
+                                  (toReceiveAmount > 0 ? `${Math.round((givenAmt / toReceiveAmount) * 10000) / 100}%` : "0%");
+                                return (
+                                  <>
+                                    <span className="small-date" style={{ color: "rgba(40, 236, 112, 0.9)" }}>
+                                      {t("berilgan_qisqa")}: {givenDisp} ({givenPctLabel})
+                                    </span>
+                                    <span className="small-date" style={{ color: "rgba(255, 193, 7, 0.9)" }}>
+                                      {t("qoldiq_oylik")}: {remDisp}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                             </div>
                                 <div className="val-group">
                                   <p>{t("olgansumma")}:</p>
@@ -2849,7 +3389,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
                         <div className="worker-actions">
                           {activeWorkerObjectId !== null && !isAssistant && !worker.assistantRecordId && <>
-                              {/* <button
+                              <button
                                 className="month-btn"
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -2858,7 +3398,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                                 title={t("yangi_oy_sikl") || "Yangi oy/Sikl"}
                               >
                                 🔄
-                              </button> */}
+                              </button>
 
                               {/* <button
                                 className="addnewproject"
@@ -2870,6 +3410,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
                               <button
                                 className="history-toggle-btn"
+                                style={{ position: "relative" }}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   toggleHistory(worker.id);
@@ -2877,6 +3418,11 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                                 title={t("tarixni_korish") || "Tarixni ko'rish"}
                               >
                                 📜
+                                {(worker.history || []).some((h) => h.type === "monthly_salary" && !h.isPaid) && (
+                                  <span className="history-unpaid-badge">
+                                    {(worker.history || []).filter((h) => h.type === "monthly_salary" && !h.isPaid).length}
+                                  </span>
+                                )}
                               </button>
                           </>}
                           {canManageWorker && <button
@@ -2906,32 +3452,69 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       {expandedHistory.includes(worker.id) && (
                         <div className="history-section">
                           <h4>{t("to'lovlartarixi")}:</h4>
-                          {(worker.history || []).length === 0 ? (
-                            worker.isPaid && parseAmount(worker.amountToReceive) > 0 ? (
-                              <div className="history-item">
-                                <span>
-                                  {worker.dateToGive || new Date(worker.createdAt).toLocaleDateString()}
-                                </span>
-                                <span>
-                                  {normalizeAmountString(worker.amountToReceive)}
-                                  {worker.currencyToReceive === "sum" ? "so'm" : "$"}
-                                </span>
-                                <span className="h-type">{t("tolandi")}</span>
-                              </div>
-                            ) : (
-                              <p className="no-history">{t("tarix_mavjud_emas")}</p>
-                            )
-                          ) : (
-                            worker.history.map((h, idx) => (
-                              <div key={idx} className="history-item">
+                          {(() => {
+                            const paymentEntries = (worker.history || [])
+                              .map((h, idx) => ({ h, idx }))
+                              .filter(
+                                ({ h }) =>
+                                  h.type === "monthly_salary" ||
+                                  h.type === "paid" ||
+                                  h.type === "archived" ||
+                                  (parseAmount(h.amount) > 0 && h.type !== "project_completed"),
+                              );
+
+                            if (paymentEntries.length === 0) {
+                              return worker.isPaid && parseAmount(worker.amountToReceive) > 0 ? (
+                                <div className="history-item">
+                                  <span>
+                                    {worker.dateToGive || new Date(worker.createdAt).toLocaleDateString()}
+                                  </span>
+                                  <span>
+                                    {normalizeAmountString(worker.amountToReceive)}
+                                    {worker.currencyToReceive === "sum" ? "so'm" : "$"}
+                                  </span>
+                                  <span className="h-type">{t("tolandi")}</span>
+                                </div>
+                              ) : (
+                                <p className="no-history">{t("tarix_mavjud_emas")}</p>
+                              );
+                            }
+
+                            return paymentEntries.map(({ h, idx }) => (
+                              <div key={h.id || idx} className={`history-item ${h.type === "monthly_salary" ? "monthly-history-cell" : ""} ${h.type === "monthly_salary" && h.isPaid ? "history-paid-row" : ""}`}>
+                                {h.type === "monthly_salary" && (
+                                  <input
+                                    type="checkbox"
+                                    className="paid-checkbox history-paid-checkbox"
+                                    checked={Boolean(h.isPaid)}
+                                    onChange={() => handleToggleHistoryPaid(worker.id, idx)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    disabled={!canManageWorker}
+                                    aria-label={h.isPaid ? t("worker_paid_status") : t("worker_unpaid_status")}
+                                  />
+                                )}
                                 <span>{h.date}</span>
                                 <span>
-                                  {h.amount}{h.currency === "sum" ? "so'm" : "$"}
+                                  {normalizeAmountString(h.amount)}{h.currency === "sum" ? "so'm" : "$"}
+                                  {h.type === "monthly_salary" && parseAmount(h.givenAmount) > 0 && (
+                                    <small style={{ color: "rgba(204,194,255,0.65)", marginLeft: "6px" }}>
+                                      ({t("berilgan_qisqa")}: {normalizeAmountString(h.givenAmount)}/{normalizeAmountString(h.totalAmount)})
+                                    </small>
+                                  )}
                                 </span>
-                                <span className="h-type">
-                                  {h.type === "archived"
-                                    ? t("arxivlandi")
-                                    : t("tolandi")}
+                                <span
+                                  className="h-type"
+                                  style={
+                                    h.type === "monthly_salary"
+                                      ? { color: h.isPaid ? "rgb(40, 236, 112)" : "#ff8a8a", fontWeight: 600 }
+                                      : undefined
+                                  }
+                                >
+                                  {h.type === "monthly_salary"
+                                    ? (h.isPaid ? t("tolandi") : t("worker_unpaid_status"))
+                                    : h.type === "archived"
+                                      ? t("arxivlandi")
+                                      : t("tolandi")}
                                 </span>
                                 <div
                                   className="history-actions"
@@ -2984,8 +3567,8 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                                   </button>
                                 </div>
                               </div>
-                            ))
-                          )}
+                            ));
+                          })()}
                         </div>
                       )}
                     </div>
@@ -3064,6 +3647,21 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               <div className="statistic8">
                 <h3>{t("shartnoma_summasi")}:</h3>
                 <p>{getContractAmountDisplay()}</p>
+                {activeContracts.length > 0 && (
+                  <div className="contract-names-summary">
+                    {activeContracts.map((c, cIdx) => (
+                      <div key={c.id || cIdx} className="contract-name-chip">
+                        <span>
+                          {c.name}
+                          {c.objectName ? ` (${c.objectName})` : ""}:
+                        </span>
+                        <strong>
+                          {(parseFloat(c.amount) || 0).toLocaleString()} {c.currency === "sum" ? t("som") : "$"}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="statistic9">
                 <h3>{t("shartnoma_qoldiq")}:</h3>
@@ -3290,13 +3888,31 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
                 {activeWorkerObjectId !== null && (
                   <>
+                {activeContracts.length > 0 && (
+                  <div className="input-group">
+                    <label>{t("shartnoma_tanlash") || "Qaysi shartnomadan hisoblash"}</label>
+                    <select
+                      value={selectedContractId}
+                      onChange={(e) => handleContractSelectionChange(e.target.value)}
+                    >
+                      <option value="">{t("tanlang")}</option>
+                      {activeContracts.map((contract) => (
+                        <option key={contract.id} value={contract.id}>
+                          {contract.name} ({(parseFloat(contract.amount) || 0).toLocaleString()}{" "}
+                          {contract.currency === "sum" ? t("som") : "$"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="row">
                   <div className="input-group">
                     <label>{t("olishikerak")}</label>
                     <input
                       type="number"
                       value={amountToReceive}
-                      onChange={(e) => setAmountToReceive(normalizeAmountString(e.target.value))}
+                      onChange={(e) => handleAmountToReceiveInput(e.target.value)}
                       placeholder="0"
                     />
                   </div>
@@ -3305,7 +3921,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     <label>{t("valyuta")}</label>
                     <select
                       value={currencyToReceive}
-                      onChange={(e) => setCurrencyToReceive(e.target.value)}
+                      onChange={(e) => handleCurrencyToReceiveSelect(e.target.value)}
                     >
                       <option value="dollar">$</option>
                       <option value="sum">{t("som")}</option>
@@ -3347,10 +3963,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     <label>{t("qilinayotganishfoizi")}</label>
                     <select
                       value={workPercent}
-                      onChange={(e) => {
-                        setWorkPercent(e.target.value);
-                        setIsOtherWorkPercent(e.target.value === "Boshqasi");
-                      }}
+                      onChange={(e) => handleWorkPercentSelect(e.target.value)}
                     >
                       <option value="">{t("tanlang")}</option>
                       {["5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"].map(p => (
@@ -3364,7 +3977,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                           type="text"
                           className="custom-input percent-input"
                           value={customWorkPercent}
-                          onChange={(e) => setCustomWorkPercent(e.target.value)}
+                          onChange={(e) => handleCustomWorkPercentInput(e.target.value)}
                           placeholder="0"
                           autoFocus
                         />
@@ -3382,6 +3995,43 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     onChange={(e) => setDateToGive(e.target.value)}
                   />
                 </div>
+
+                <div className="row">
+                  <div className="input-group">
+                    <label>
+                      {t("shu_oy_berilgan") || "Bu oy berilgan summa"} ({currencyToReceive === "sum" ? t("som") : "$"})
+                    </label>
+                    <input
+                      type="number"
+                      value={givenThisMonthAmount}
+                      onChange={(e) => handleGivenThisMonthAmountInput(e.target.value)}
+                      placeholder="0"
+                    />
+                  </div>
+
+                  <div className="input-group small">
+                    <label>{t("berilgan_foiz") || "Berilgan foiz (%)"}</label>
+                    <div className="custom-input-wrapper">
+                      <input
+                        type="number"
+                        value={givenThisMonthPercent}
+                        onChange={(e) => handleGivenThisMonthPercentInput(e.target.value)}
+                        placeholder="0"
+                        style={{ paddingRight: "26px" }}
+                      />
+                      <span className="percent-symbol">%</span>
+                    </div>
+                  </div>
+                </div>
+                {parseAmount(amountToReceive) > 0 && parseAmount(givenThisMonthAmount) > 0 && (
+                  <div className="balance-preview-box" style={{ marginBottom: "10px" }}>
+                    <span>{t("qoldiq_oylik") || "Qolgan summa"}:</span>
+                    <strong>
+                      {Math.max(0, parseAmount(amountToReceive) - parseAmount(givenThisMonthAmount)).toLocaleString()}{" "}
+                      {currencyToReceive === "sum" ? t("som") : "$"}
+                    </strong>
+                  </div>
+                )}
 
                 {/* <div className="row">
                   <div className="input-group">
@@ -3685,6 +4335,17 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               </div>
 
               <div className="form-section">
+                {balanceMode === "contract" && (
+                  <div className="input-group">
+                    <label>{t("shartnoma_nomi") || "Shartnoma nomi"}</label>
+                    <input
+                      type="text"
+                      value={contractNameInput}
+                      onChange={(e) => setContractNameInput(e.target.value)}
+                      placeholder={t("shartnoma_nomi_placeholder") || "Masalan: Asosiy shartnoma"}
+                    />
+                  </div>
+                )}
                 <div className="row">
                   <div className="input-group">
                     <label>
@@ -3713,10 +4374,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   <div className="input-group small">
                     <label>{t("valyuta")}</label>
                     <select
-                      value={balanceCurrency}
+                      value={balanceMode === "contract" && balanceCurrency === "all" ? "dollar" : balanceCurrency}
                       onChange={(e) => setBalanceCurrency(e.target.value)}
                     >
-                      {(balanceMode === "update" || balanceMode === "contract") && (
+                      {balanceMode === "update" && (
                         <option value="all">{t("barchasi") || "Barchasi"}</option>
                       )}
                       <option value="dollar">$</option>
@@ -3724,6 +4385,36 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     </select>
                   </div>
                 </div>
+
+                {balanceMode === "contract" && (
+                  <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
+                    <button
+                      type="button"
+                      className="btn contract"
+                      style={{ flex: 1, padding: "10px 14px", borderRadius: "10px", cursor: "pointer", fontWeight: 600 }}
+                      disabled={balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0}
+                      onClick={() => handleAddOrUpdateContract(false)}
+                    >
+                      {editingContractId
+                        ? (t("saqlash_btn") || "Saqlash")
+                        : `+ ${t("shartnoma_qoshish") || "Shartnoma qo'shish"}`}
+                    </button>
+                    {editingContractId && (
+                      <button
+                        type="button"
+                        className="btn cancel"
+                        style={{ padding: "10px 14px", borderRadius: "10px", cursor: "pointer" }}
+                        onClick={() => {
+                          setEditingContractId(null);
+                          setContractNameInput("");
+                          setBalanceAmount("");
+                        }}
+                      >
+                        {t("bekorqilish")}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* PREVIEW OF STANDING SUM + ADDED AMOUNT */}
                 {parseFloat(balanceAmount) > 0 && balanceMode === "add" && (
@@ -3736,15 +4427,47 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 )}
                 {balanceAmount.trim() !== "" && !isNaN(parseFloat(balanceAmount)) && parseFloat(balanceAmount) >= 0 && balanceMode === "contract" && (
                   <div className="balance-preview-box">
-                    <span>{t("yangi_shartnoma_summasi") || "Yangi shartnoma summasi"}:</span>
+                    <span>{contractNameInput.trim() || (t("yangi_shartnoma_summasi") || "Yangi shartnoma summasi")}:</span>
                     <strong>
                       {parseFloat(balanceAmount).toLocaleString()}{" "}
-                      {balanceCurrency === "all"
-                        ? (t("barchasi") || "Barchasi")
-                        : balanceCurrency === "sum"
-                          ? t("som")
-                          : "$"}
+                      {balanceCurrency === "sum" ? t("som") : "$"}
                     </strong>
+                  </div>
+                )}
+                {balanceMode === "contract" && activeContracts.length > 0 && (
+                  <div className="contracts-list-box">
+                    <span className="contracts-list-title">
+                      {t("shartnomalar_royxati") || "Shartnomalar ro'yxati"} ({activeContracts.length})
+                    </span>
+                    <div className="contracts-list-items">
+                      {activeContracts.map((contract) => (
+                        <div key={contract.id} className="contract-list-item">
+                          <div className="contract-list-info">
+                            <strong>{contract.name}</strong>
+                            <span>
+                              {(parseFloat(contract.amount) || 0).toLocaleString()}{" "}
+                              {contract.currency === "sum" ? t("som") : "$"}
+                            </span>
+                          </div>
+                          <div className="contract-list-actions">
+                            <button
+                              type="button"
+                              title={t("tahrirlash")}
+                              onClick={() => handleEditContractClick(contract)}
+                            >
+                              ✏️
+                            </button>
+                            <button
+                              type="button"
+                              title={t("o'chirish")}
+                              onClick={() => handleDeleteContract(contract.id)}
+                            >
+                              🗑️
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
                 {parseFloat(balanceAmount) > 0 && balanceMode === "subtract" && (
@@ -3786,23 +4509,29 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       ? "subtract"
                     : "update"
                 } ${
-                  (balanceMode === "update" || balanceMode === "contract")
-                    ? (balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0 ? "disabled" : "")
-                    : (!(parseFloat(balanceAmount) > 0) ? "disabled" : "")
+                  balanceMode === "contract"
+                    ? ""
+                    : balanceMode === "update"
+                      ? (balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0 ? "disabled" : "")
+                      : (!(parseFloat(balanceAmount) > 0) ? "disabled" : "")
                 }`}
                 onClick={
-                  (balanceMode === "update" || balanceMode === "contract")
-                    ? (balanceAmount.trim() !== "" && !isNaN(parseFloat(balanceAmount)) && parseFloat(balanceAmount) >= 0
-                        ? (balanceMode === "contract" ? handleSaveContract : handleUpdateBalans)
-                        : null)
-                    : (parseFloat(balanceAmount) > 0
-                        ? (balanceMode === "add" ? handleAddBalans : handleSubtractBalans)
-                        : null)
+                  balanceMode === "contract"
+                    ? handleSaveContract
+                    : balanceMode === "update"
+                      ? (balanceAmount.trim() !== "" && !isNaN(parseFloat(balanceAmount)) && parseFloat(balanceAmount) >= 0
+                          ? handleUpdateBalans
+                          : null)
+                      : (parseFloat(balanceAmount) > 0
+                          ? (balanceMode === "add" ? handleAddBalans : handleSubtractBalans)
+                          : null)
                 }
                 disabled={
-                  (balanceMode === "update" || balanceMode === "contract")
-                    ? (balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0)
-                    : !(parseFloat(balanceAmount) > 0)
+                  balanceMode === "contract"
+                    ? false
+                    : balanceMode === "update"
+                      ? (balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0)
+                      : !(parseFloat(balanceAmount) > 0)
                 }
               >
                 {balanceMode === "add"
@@ -3972,11 +4701,12 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               {t("Haqiqatan ham ushbu ishchini o'chirmoqchimisiz?")}
               <br />
               <small style={{ color: "rgba(204,194,255,0.6)" }}>
-                {activeWorkerObjectId === null &&
+                {/* {activeWorkerObjectId === null &&
                 !isAssistant &&
                 !currentWorkers.find((worker) => worker.id === deleteWorkerId)?.assistantRecordId
                   ? t("worker_delete_permanent_warning")
-                  : t("Ushbu amalni bekor qilish imkoniyati bo'ladi.")}
+                  : t("Ushbu amalni bekor qilish imkoniyati bo'ladi.")} */}
+                {t("Ushbu amalni bekor qilish imkoniyati bo'ladi.")}
               </small>
             </div>
             <div className="confirm-buttons">

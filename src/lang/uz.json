@@ -568,5 +568,15 @@
   "attendance_retake_photo": "Qayta olish",
   "attendance_use_photo": "Rasmni tasdiqlash",
   "attendance_switch_camera": "Kamerani almashtirish",
-  "include_in_all_workers": "Barcha ishchilar bo'limiga qo'shish"
+  "include_in_all_workers": "Barcha ishchilar bo'limiga qo'shish",
+  "shartnoma_nomi": "Shartnoma nomi",
+  "shartnoma_nomi_placeholder": "Masalan: Asosiy shartnoma",
+  "shartnoma_qoshish": "Shartnoma qo'shish",
+  "shartnomalar_royxati": "Shartnomalar ro'yxati",
+  "shartnoma_tanlash": "Qaysi shartnomadan hisoblash",
+  "shu_oy_berilgan": "Bu oy berilgan summa",
+  "berilgan_foiz": "Berilgan foiz (%)",
+  "qoldiq_oylik": "Qolgan summa",
+  "berilgan_qisqa": "Berilgan",
+  "contract_default_name": "Shartnoma"
 }

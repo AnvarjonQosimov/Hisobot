@@ -562,5 +562,15 @@
   "attendance_retake_photo": "Переснять",
   "attendance_use_photo": "Подтвердить фото",
   "attendance_switch_camera": "Переключить камеру",
-  "include_in_all_workers": "Добавить в меню Все рабочие"
+  "include_in_all_workers": "Добавить в меню Все рабочие",
+  "shartnoma_nomi": "Название договора",
+  "shartnoma_nomi_placeholder": "Например: Основной договор",
+  "shartnoma_qoshish": "Добавить договор",
+  "shartnomalar_royxati": "Список договоров",
+  "shartnoma_tanlash": "От какого договора вычислить",
+  "shu_oy_berilgan": "Выдано за этот месяц",
+  "berilgan_foiz": "Выданный процент (%)",
+  "qoldiq_oylik": "Остаток",
+  "berilgan_qisqa": "Выдано",
+  "contract_default_name": "Договор"
 }

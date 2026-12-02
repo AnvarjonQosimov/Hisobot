@@ -232,6 +232,52 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
   const paidInfoByWorkerId = new Map();
   // objectAppearances: workerId -> [{objectId, objectName, isPaid, amountToReceive, ...}]
   const objectAppearancesByWorkerId = new Map();
+  const paymentHistoryByWorkerId = new Map();
+
+  const addPaymentHistoryEntries = (workerId, historyList, defaultObjectName = "") => {
+    if (!Array.isArray(historyList) || historyList.length === 0) return;
+    const existing = paymentHistoryByWorkerId.get(workerId) || [];
+    const seenKeys = new Set(
+      existing.map((entry) =>
+        entry.id ||
+        JSON.stringify([
+          entry.type,
+          entry.date,
+          entry.amount,
+          entry.currency,
+          entry.objectName || "",
+          Boolean(entry.isPaid),
+        ]),
+      ),
+    );
+    historyList.forEach((item) => {
+      const isPaymentItem =
+        item.type === "monthly_salary" ||
+        item.type === "paid" ||
+        item.type === "archived" ||
+        (parseFloat(item.amount) > 0 && item.type !== "project_completed");
+      if (!isPaymentItem) return;
+      const entry = {
+        ...item,
+        objectName: item.objectName || defaultObjectName,
+      };
+      const key =
+        entry.id ||
+        JSON.stringify([
+          entry.type,
+          entry.date,
+          entry.amount,
+          entry.currency,
+          entry.objectName || "",
+          Boolean(entry.isPaid),
+        ]);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        existing.push(entry);
+      }
+    });
+    paymentHistoryByWorkerId.set(workerId, existing);
+  };
 
   const addPaidInfo = (workerId, worker, isRoot = false) => {
     const prev = paidInfoByWorkerId.get(workerId) || {
@@ -250,6 +296,16 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
       if (cur === "sum") prev.sum += amt;
       else prev.dollar += amt;
     }
+    if (Array.isArray(worker?.history)) {
+      worker.history.forEach((h) => {
+        if (h?.type === "monthly_salary" && h?.isPaid) {
+          prev.isPaid = true;
+          const hAmt = parseFloat(h.amount) || 0;
+          if ((h.currency || "dollar") === "sum") prev.sum += hAmt;
+          else prev.dollar += hAmt;
+        }
+      });
+    }
     paidInfoByWorkerId.set(workerId, prev);
   };
   const rootWorkerIds = new Set();
@@ -262,6 +318,7 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
     currentWorkers.set(workerId, worker);
     rootWorkerIds.add(workerId);
     addPaidInfo(workerId, worker, true);
+    addPaymentHistoryEntries(workerId, worker.history, "");
   });
 
   workerObjects.forEach((workerObject) => {
@@ -280,6 +337,7 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
         const updatedPaidInfo = paidInfoByWorkerId.get(workerId);
         updatedPaidInfo?.countedObjectIds?.add(String(workerObject.id));
       }
+      addPaymentHistoryEntries(workerId, worker.history, workerObject.name || "");
 
       const appearances = objectAppearancesByWorkerId.get(workerId) || [];
       appearances.push({
@@ -294,6 +352,11 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
         dateAlreadyReceived: worker.dateAlreadyReceived || "",
         currentWork: worker.currentWork || "",
         workPercent: worker.workPercent || "",
+        givenThisMonthAmount: worker.givenThisMonthAmount || "",
+        givenThisMonthPercent: worker.givenThisMonthPercent || "",
+        contractId: worker.contractId || "",
+        contractName: worker.contractName || "",
+        history: Array.isArray(worker.history) ? worker.history : [],
       });
       objectAppearancesByWorkerId.set(workerId, appearances);
 
@@ -363,6 +426,7 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
       sum: paidInfo?.sum || 0,
     };
     workerData.objectAppearances = objectAppearancesByWorkerId.get(workerId) || [];
+    workerData.paymentHistory = paymentHistoryByWorkerId.get(workerId) || [];
     const workerDocument = {
       bossEmail: ownerEmail,
       ownerEmail,

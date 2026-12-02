@@ -36,6 +36,7 @@ function ProjectReport({
   const [assistantRecords, setAssistantRecords] = useState([]);
   const [budget, setBudget] = useState({ sum: 0, dollar: 0 });
   const [initialBudget, setInitialBudget] = useState({ sum: 0, dollar: 0 });
+  const [contracts, setContracts] = useState([]);
   const [loadedProjectId, setLoadedProjectId] = useState(null);
 
   // UI state
@@ -64,6 +65,8 @@ function ProjectReport({
 
   const [budgetForm, setBudgetForm] = useState({ sum: "", dollar: "" });
   const [budgetMode, setBudgetMode] = useState("add");
+  const [contractForm, setContractForm] = useState({ name: "", amount: "", currency: "dollar" });
+  const [editingContractId, setEditingContractId] = useState(null);
   const [budgetError, setBudgetError] = useState("");
   const currentEmail = normalizeEmail(auth.currentUser?.email);
   const displayedExpenses = [
@@ -87,6 +90,7 @@ function ProjectReport({
   const expKey = `project_${projectId}_expenses_`;
   const budgetKey = `project_${projectId}_budget_`;
   const initBudgetKey = `project_${projectId}_initBudget_`;
+  const contractsKey = `project_${projectId}_contracts_`;
 
   useEffect(() => {
     const ownerEmail = bossEmail || username;
@@ -116,6 +120,7 @@ function ProjectReport({
             setExpenses(Array.isArray(data.expenses) ? data.expenses : []);
             setBudget(data.budget || { sum: 0, dollar: 0 });
             setInitialBudget(data.initialBudget || { sum: 0, dollar: 0 });
+            setContracts(Array.isArray(data.contracts) ? data.contracts : []);
           }
         } else {
           const storedExp = localStorage.getItem(`${expKey}${u}`);
@@ -124,6 +129,8 @@ function ProjectReport({
           setBudget(storedBudget ? JSON.parse(storedBudget) : { sum: 0, dollar: 0 });
           const storedInit = localStorage.getItem(`${initBudgetKey}${u}`);
           setInitialBudget(storedInit ? JSON.parse(storedInit) : { sum: 0, dollar: 0 });
+          const storedContracts = localStorage.getItem(`${contractsKey}${u}`);
+          setContracts(storedContracts ? JSON.parse(storedContracts) : []);
         }
       } catch (loadError) {
         console.error("Failed to load construction report:", loadError);
@@ -135,7 +142,7 @@ function ProjectReport({
     return () => {
       active = false;
     };
-  }, [projectId, readOnly, bossEmail, expKey, budgetKey, initBudgetKey]);
+  }, [projectId, readOnly, bossEmail, expKey, budgetKey, initBudgetKey, contractsKey]);
 
   useEffect(() => {
     if (!username || readOnly || loadedProjectId !== projectId) return;
@@ -157,17 +164,24 @@ function ProjectReport({
 
   useEffect(() => {
     if (!username || readOnly || loadedProjectId !== projectId) return;
+    localStorage.setItem(`${contractsKey}${username}`, JSON.stringify(contracts));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contracts, username, projectId, readOnly, loadedProjectId]);
+
+  useEffect(() => {
+    if (!username || readOnly || loadedProjectId !== projectId) return;
     const timer = setTimeout(() => {
       saveBossSectionSnapshot(bossEmail || username, "construction", {
         expenses,
         budget,
         initialBudget,
+        contracts,
       }, `project:${projectId}`).catch((saveError) => {
         console.error("Failed to publish construction report snapshot:", saveError);
       });
     }, 2000);
     return () => clearTimeout(timer);
-  }, [username, readOnly, loadedProjectId, projectId, bossEmail, expenses, budget, initialBudget]);
+  }, [username, readOnly, loadedProjectId, projectId, bossEmail, expenses, budget, initialBudget, contracts]);
 
   // Computed stats
   const totalAmount = (currency) =>
@@ -182,6 +196,18 @@ function ProjectReport({
   const paidAmount = (currency) =>
     displayedExpenses.filter((e) => e.currency === currency && e.isPaid)
       .reduce((acc, e) => acc + parseFloat(e.amountPerUnit || 0) * parseFloat(e.quantity || 1), 0);
+
+  const contractTotals = contracts.reduce(
+    (acc, contract) => {
+      const amt = parseFloat(contract?.amount) || 0;
+      if (contract?.currency === "sum") acc.sum += amt;
+      else acc.dollar += amt;
+      return acc;
+    },
+    { sum: 0, dollar: 0 },
+  );
+  const contractRemainingSum = Math.max(0, contractTotals.sum - (Number(initialBudget.sum) || 0));
+  const contractRemainingDollar = Math.max(0, contractTotals.dollar - (Number(initialBudget.dollar) || 0));
 
   const remaining = (currency) => (Number(budget[currency]) || 0) - assistantExpenseAmount(currency);
   const formatAmount = (amount, currency) =>
@@ -497,7 +523,15 @@ function ProjectReport({
 
   // Save state for undo
   const saveForUndo = () => {
-    setUndoStack([...undoStack, { expenses, budget, initialBudget }]);
+    setUndoStack([
+      ...undoStack,
+      {
+        expenses,
+        budget,
+        initialBudget,
+        contracts: JSON.parse(JSON.stringify(contracts)),
+      },
+    ]);
   };
 
   // Undo function - show confirmation first
@@ -513,6 +547,7 @@ function ProjectReport({
     setExpenses(lastState.expenses);
     setBudget(lastState.budget);
     setInitialBudget(lastState.initialBudget);
+    if (Array.isArray(lastState.contracts)) setContracts(lastState.contracts);
     setUndoStack(undoStack.slice(0, -1));
     setUndoConfirmModal(false);
   };
@@ -523,7 +558,83 @@ function ProjectReport({
     setClearUndoModal(false);
   };
 
+  const closeBudgetModal = () => {
+    setBudgetModal(false);
+    setBudgetForm({ sum: "", dollar: "" });
+    setContractForm({ name: "", amount: "", currency: "dollar" });
+    setEditingContractId(null);
+    setBudgetError("");
+  };
+
+  const handleAddOrUpdateContract = (shouldClose = false) => {
+    const amt = Number(contractForm.amount || 0);
+    if (String(contractForm.amount).trim() === "" || !Number.isFinite(amt) || amt < 0) {
+      setBudgetError(t("balance_invalid_amount") || "Enter valid positive amounts.");
+      return;
+    }
+    saveForUndo();
+    const trimmedName = contractForm.name.trim();
+    if (editingContractId) {
+      setContracts((prev) =>
+        prev.map((c) =>
+          String(c.id) === String(editingContractId)
+            ? {
+                ...c,
+                name: trimmedName || c.name || (t("contract_default_name") || "Shartnoma"),
+                amount: amt,
+                currency: contractForm.currency || "dollar",
+              }
+            : c,
+        ),
+      );
+    } else {
+      setContracts((prev) => [
+        ...prev,
+        {
+          id: String(Date.now()),
+          name: trimmedName || `${t("contract_default_name") || "Shartnoma"} #${prev.length + 1}`,
+          amount: amt,
+          currency: contractForm.currency || "dollar",
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    }
+    setContractForm({ name: "", amount: "", currency: "dollar" });
+    setEditingContractId(null);
+    setBudgetError("");
+    if (shouldClose) {
+      closeBudgetModal();
+    }
+  };
+
+  const handleEditContractClick = (contract) => {
+    setEditingContractId(contract.id);
+    setContractForm({
+      name: contract.name || "",
+      amount: String(contract.amount ?? ""),
+      currency: contract.currency || "dollar",
+    });
+    setBudgetError("");
+  };
+
+  const handleDeleteContract = (contractId) => {
+    saveForUndo();
+    setContracts((prev) => prev.filter((c) => String(c.id) !== String(contractId)));
+    if (String(editingContractId) === String(contractId)) {
+      setEditingContractId(null);
+      setContractForm({ name: "", amount: "", currency: "dollar" });
+    }
+  };
+
   const handleBudgetSave = () => {
+    if (budgetMode === "contract") {
+      if (String(contractForm.amount).trim() === "" && !editingContractId) {
+        closeBudgetModal();
+        return;
+      }
+      handleAddOrUpdateContract(true);
+      return;
+    }
     const s = Number(budgetForm.sum || 0);
     const d = Number(budgetForm.dollar || 0);
     if (!Number.isFinite(s) || !Number.isFinite(d) || s < 0 || d < 0) {
@@ -755,6 +866,29 @@ function ProjectReport({
               <p>{formatTotals(initialBudget.sum, initialBudget.dollar)}</p>
             </div>
 
+            {/* Contract summary */}
+            <div className="statistic8">
+              <h3>{t("shartnoma_summasi")}:</h3>
+              <p>{formatTotals(contractTotals.sum, contractTotals.dollar)}</p>
+              {contracts.length > 0 && (
+                <div className="contract-names-summary">
+                  {contracts.map((c, cIdx) => (
+                    <div key={c.id || cIdx} className="contract-name-chip">
+                      <span>{c.name}:</span>
+                      <strong>
+                        {(parseFloat(c.amount) || 0).toLocaleString()} {c.currency === "sum" ? t("som") : "$"}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="statistic9">
+              <h3>{t("shartnoma_qoldiq")}:</h3>
+              <p>{formatTotals(contractRemainingSum, contractRemainingDollar)}</p>
+            </div>
+
             {/* Category breakdown */}
             <div className="linear-stats" style={{ width: "80%" }}>
               <h2>{t("pr_kategoriya")}</h2>
@@ -965,17 +1099,19 @@ function ProjectReport({
 
       {/* Budget Modal */}
       {budgetModal && (
-        <div className="pr-overlay" onClick={() => setBudgetModal(false)}>
+        <div className="pr-overlay" onClick={closeBudgetModal}>
           <div className="pr-modal pr-modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="pr-modal-header">
               <h3>
                 {budgetMode === "add"
                   ? (t("byudjet_qoshish_tab") || "Byudjetga qo'shish")
+                  : budgetMode === "contract"
+                    ? (t("shartnoma_summasi_tab") || "Shartnoma summasi")
                   : budgetMode === "subtract"
                     ? (t("byudjet_ayirish_tab") || "Byudjetdan ayirish")
                     : (t("byudjet_yangilash_tab") || "Byudjetni yangilash")}
               </h3>
-              <button className="pr-close-btn" onClick={() => setBudgetModal(false)}>✕</button>
+              <button className="pr-close-btn" onClick={closeBudgetModal}>✕</button>
             </div>
             <div className="pr-modal-body">
               <div className="pr-budget-tabs">
@@ -985,6 +1121,13 @@ function ProjectReport({
                   onClick={() => { setBudgetMode("add"); setBudgetError(""); }}
                 >
                   ➕ {t("byudjet_qoshish_tab") || "Byudjetga qo'shish"}
+                </button>
+                <button
+                  type="button"
+                  className={`pr-budget-tab ${budgetMode === "contract" ? "active tab-contract" : ""}`}
+                  onClick={() => { setBudgetMode("contract"); setBudgetError(""); }}
+                >
+                  📝 {t("shartnoma_summasi_tab") || "Shartnoma summasi"}
                 </button>
                 <button
                   type="button"
@@ -1002,6 +1145,136 @@ function ProjectReport({
                 </button>
               </div>
 
+              {budgetMode === "contract" ? (
+                <>
+                  <div className="pr-budget-current" style={{ flexDirection: "column", alignItems: "stretch", gap: "6px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <p>{t("shartnoma_summasi")}:</p>
+                      <strong>{formatTotals(contractTotals.sum, contractTotals.dollar)}</strong>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <p>{t("Umumiy olingan summa")}:</p>
+                      <strong>{formatTotals(initialBudget.sum, initialBudget.dollar)}</strong>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <p>{t("shartnoma_qoldiq")}:</p>
+                      <strong>{formatTotals(contractRemainingSum, contractRemainingDollar)}</strong>
+                    </div>
+                  </div>
+
+                  <div className="pr-form-group">
+                    <label>{t("shartnoma_nomi") || "Shartnoma nomi"}</label>
+                    <input
+                      type="text"
+                      value={contractForm.name}
+                      placeholder={t("shartnoma_nomi_placeholder") || "Masalan: Asosiy shartnoma"}
+                      onChange={(e) => {
+                        setContractForm({ ...contractForm, name: e.target.value });
+                        setBudgetError("");
+                      }}
+                    />
+                  </div>
+                  <div className="pr-form-row">
+                    <div className="pr-form-group">
+                      <label>{t("shartnoma_summasi") || "Shartnoma summasi"}</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={contractForm.amount}
+                        placeholder="0"
+                        onChange={(e) => {
+                          setContractForm({ ...contractForm, amount: e.target.value });
+                          setBudgetError("");
+                        }}
+                      />
+                    </div>
+                    <div className="pr-form-group">
+                      <label>{t("valyuta")}</label>
+                      <select
+                        value={contractForm.currency}
+                        onChange={(e) => setContractForm({ ...contractForm, currency: e.target.value })}
+                      >
+                        <option value="dollar">$</option>
+                        <option value="sum">{t("som")}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", gap: "8px", marginBottom: "10px" }}>
+                    <button
+                      type="button"
+                      className="pr-btn pr-btn-contract"
+                      style={{ flex: 1 }}
+                      disabled={String(contractForm.amount).trim() === "" || isNaN(parseFloat(contractForm.amount)) || parseFloat(contractForm.amount) < 0}
+                      onClick={() => handleAddOrUpdateContract(false)}
+                    >
+                      {editingContractId
+                        ? (t("saqlash_btn") || "Saqlash")
+                        : `+ ${t("shartnoma_qoshish") || "Shartnoma qo'shish"}`}
+                    </button>
+                    {editingContractId && (
+                      <button
+                        type="button"
+                        className="pr-btn pr-btn-cancel"
+                        onClick={() => {
+                          setEditingContractId(null);
+                          setContractForm({ name: "", amount: "", currency: "dollar" });
+                        }}
+                      >
+                        {t("bekorqilish")}
+                      </button>
+                    )}
+                  </div>
+
+                  {String(contractForm.amount).trim() !== "" && !isNaN(parseFloat(contractForm.amount)) && parseFloat(contractForm.amount) >= 0 && (
+                    <div className="pr-budget-preview">
+                      <span>{contractForm.name.trim() || (t("yangi_shartnoma_summasi") || "Yangi shartnoma summasi")}:</span>
+                      <strong>
+                        {parseFloat(contractForm.amount).toLocaleString()}{" "}
+                        {contractForm.currency === "sum" ? t("som") : "$"}
+                      </strong>
+                    </div>
+                  )}
+
+                  {contracts.length > 0 && (
+                    <div className="contracts-list-box">
+                      <span className="contracts-list-title">
+                        {t("shartnomalar_royxati") || "Shartnomalar ro'yxati"} ({contracts.length})
+                      </span>
+                      <div className="contracts-list-items">
+                        {contracts.map((contract) => (
+                          <div key={contract.id} className="contract-list-item">
+                            <div className="contract-list-info">
+                              <strong>{contract.name}</strong>
+                              <span>
+                                {(parseFloat(contract.amount) || 0).toLocaleString()}{" "}
+                                {contract.currency === "sum" ? t("som") : "$"}
+                              </span>
+                            </div>
+                            <div className="contract-list-actions">
+                              <button
+                                type="button"
+                                title={t("tahrirlash")}
+                                onClick={() => handleEditContractClick(contract)}
+                              >
+                                ✏️
+                              </button>
+                              <button
+                                type="button"
+                                title={t("o'chirish")}
+                                onClick={() => handleDeleteContract(contract.id)}
+                              >
+                                🗑️
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
               <div className="pr-budget-current">
                 <p>{t("pr_joriy_byudjet")}:</p>
                 <strong>{formatTotals(remaining("sum"), remaining("dollar"))}</strong>
@@ -1041,14 +1314,21 @@ function ProjectReport({
                   </strong>
                 </div>
               )}
+                </>
+              )}
               {budgetError && <p className="pr-budget-error" role="alert">{budgetError}</p>}
             </div>
             <div className="pr-modal-footer">
-              <button className="pr-btn pr-btn-cancel" onClick={() => setBudgetModal(false)}>{t("bekorqilish")}</button>
-              <button className={`pr-btn pr-btn-save ${budgetMode === "subtract" ? "pr-btn-subtract" : ""}`} onClick={handleBudgetSave}
-                disabled={budgetMode !== "update" && !(Number(budgetForm.sum) > 0 || Number(budgetForm.dollar) > 0)}>
+              <button className="pr-btn pr-btn-cancel" onClick={closeBudgetModal}>{t("bekorqilish")}</button>
+              <button
+                className={`pr-btn pr-btn-save ${budgetMode === "subtract" ? "pr-btn-subtract" : budgetMode === "contract" ? "pr-btn-contract" : ""}`}
+                onClick={handleBudgetSave}
+                disabled={budgetMode !== "update" && budgetMode !== "contract" && !(Number(budgetForm.sum) > 0 || Number(budgetForm.dollar) > 0)}
+              >
                 {budgetMode === "add"
                   ? (t("qoshish_btn") || "Qo'shish")
+                  : budgetMode === "contract"
+                    ? (t("saqlash") || "Saqlash")
                   : budgetMode === "subtract"
                     ? (t("byudjet_ayirish_tab") || "Byudjetdan ayirish")
                     : t("yangilash")}

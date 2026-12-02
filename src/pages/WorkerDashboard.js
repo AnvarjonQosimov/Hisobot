@@ -44,6 +44,7 @@ const [workerLoadError, setWorkerLoadError] = useState("");
 const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 const [logoutDialog, setLogoutDialog] = useState(false);
 const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+const [selectedAppearance, setSelectedAppearance] = useState(null);
 const [attendanceRecord, setAttendanceRecord] = useState(null);
 const [attendanceDayKey, setAttendanceDayKey] = useState(getAttendanceDay());
 const [isAttendanceCameraOpen, setIsAttendanceCameraOpen] = useState(false);
@@ -160,10 +161,10 @@ const handleAttendanceCapture = async (imageData) => {
   }
 };
 
-const handleOpenDetail = () => {
-if (!worker) return;
-
-setIsDetailModalOpen(true);
+const handleOpenDetail = (appearance = null) => {
+  if (!worker) return;
+  setSelectedAppearance(appearance);
+  setIsDetailModalOpen(true);
 };
 
   const handleCurrencyDisplayModeChange = (mode) => {
@@ -208,9 +209,20 @@ setIsDetailModalOpen(true);
 
   const getCircularData = () => {
     if (!worker) return { paid: 0, unpaid: 1, percent: 0 };
-    const paidCount = worker.isPaid ? 1 : 0;
-    const percent = worker.isPaid ? 100 : 0;
-    return { paid: paidCount, unpaid: 1 - paidCount, percent };
+    const appearances = Array.isArray(worker.objectAppearances) && worker.objectAppearances.length > 0
+      ? worker.objectAppearances
+      : [{ isPaid: Boolean(worker.isPaid), history: worker.history || [] }];
+    const monthlyHistoryItems = Array.isArray(worker.paymentHistory)
+      ? worker.paymentHistory.filter((h) => h.type === "monthly_salary")
+      : appearances.flatMap((a) => (Array.isArray(a.history) ? a.history : []).filter((h) => h.type === "monthly_salary"));
+    const items = [
+      ...appearances.map((a) => Boolean(a.isPaid)),
+      ...monthlyHistoryItems.map((h) => Boolean(h.isPaid)),
+    ];
+    const totalCount = items.length || 1;
+    const paidCount = items.filter(Boolean).length;
+    const percent = Math.round((paidCount / totalCount) * 100);
+    return { paid: paidCount, unpaid: totalCount - paidCount, percent };
   };
 
   const getChartData = () => {
@@ -467,68 +479,151 @@ setIsDetailModalOpen(true);
                       dateAlreadyReceived: worker.dateAlreadyReceived || "",
                       currentWork: worker.currentWork || "",
                       workPercent: worker.workPercent || "",
+                      givenThisMonthAmount: worker.givenThisMonthAmount || "",
+                      givenThisMonthPercent: worker.givenThisMonthPercent || "",
+                      history: Array.isArray(worker.history) ? worker.history : [],
                     }];
 
-                return appearances.map((appearance, appIdx) => (
-                  <div key={`app-${appIdx}`} style={{ marginBottom: appIdx < appearances.length - 1 ? "16px" : "0" }}>
-                    <div
-                      className={`worker-item ${appearance.isPaid ? "paid-row" : ""}`}
-                      onClick={handleOpenDetail}
-                    >
-                      <div className="worker-item-main">
-                        <div className="worker-info" style={{ width: '25%' }}>
-                          <input
-                            type="checkbox"
-                            className="paid-checkbox"
-                            checked={Boolean(appearance.isPaid)}
-                            readOnly
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                            style={{ cursor: "default" }}
-                            aria-label={appearance.isPaid ? t("worker_paid_status") : t("worker_unpaid_status")}
-                          />
-                          <div className="name-date">
-                            <h3>
-                              {worker.workerName}
-                              {appearance.objectName && (
-                                <small style={{ fontSize: "11px", fontWeight: 400, color: "rgba(146,151,223,0.8)", marginLeft: "8px" }}>
-                                  {appearance.objectName}
-                                </small>
+                return appearances.map((appearance, appIdx) => {
+                  const appearanceHistory = (
+                    Array.isArray(appearance.history) && appearance.history.length > 0
+                      ? appearance.history
+                      : appearances.length === 1 && Array.isArray(worker.paymentHistory)
+                        ? worker.paymentHistory
+                        : []
+                  ).filter(
+                    (h) =>
+                      h.type === "monthly_salary" ||
+                      h.type === "paid" ||
+                      h.type === "archived" ||
+                      (parseFloat(h.amount) > 0 && h.type !== "project_completed"),
+                  );
+                  const dueAmt = parseFloat(appearance.amountToReceive) || 0;
+                  const givenAmt = parseFloat(appearance.givenThisMonthAmount) || 0;
+                  const remAmt = Math.max(0, dueAmt - givenAmt);
+                  const givenPct =
+                    appearance.givenThisMonthPercent ||
+                    (dueAmt > 0 && givenAmt > 0 ? `${Math.round((givenAmt / dueAmt) * 10000) / 100}%` : "0%");
+
+                  return (
+                    <div key={`app-${appIdx}`} style={{ marginBottom: appIdx < appearances.length - 1 ? "16px" : "0" }}>
+                      <div
+                        className={`worker-item ${appearance.isPaid ? "paid-row" : ""}`}
+                        onClick={() => handleOpenDetail(appearance)}
+                      >
+                        <div className="worker-item-main">
+                          <div className="worker-info" style={{ width: '25%' }}>
+                            <input
+                              type="checkbox"
+                              className="paid-checkbox"
+                              checked={Boolean(appearance.isPaid)}
+                              readOnly
+                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                              style={{ cursor: "default" }}
+                              aria-label={appearance.isPaid ? t("worker_paid_status") : t("worker_unpaid_status")}
+                            />
+                            <div className="name-date">
+                              <h3>
+                                {worker.workerName}
+                                {appearance.objectName && (
+                                  <small style={{ fontSize: "11px", fontWeight: 400, color: "rgba(146,151,223,0.8)", marginLeft: "8px" }}>
+                                    {appearance.objectName}
+                                  </small>
+                                )}
+                              </h3>
+                              <span>{new Date(worker.createdAt).toLocaleDateString()}</span>
+                            </div>
+                          </div>
+
+                          <div className="worker-values" style={{ width: '55%' }}>
+                            <div className="val-group">
+                              <p>{t("qilayotganishi")}</p>
+                              <strong>
+                                {appearance.currentWork || t("yo'q")} ({appearance.workPercent || "0%"})
+                              </strong>
+                            </div>
+                            <div className="val-group">
+                              <p>{t("olishikerak")}:</p>
+                              <strong className="to-receive">
+                                {formatWorkerAmount(appearance.amountToReceive, appearance.currencyToReceive)}
+                              </strong>
+                              <span className="small-date">
+                                {t("sana")}: {appearance.dateToGive}
+                              </span>
+                              {!appearance.isPaid && givenAmt > 0 && (
+                                <>
+                                  <span className="small-date" style={{ color: "rgba(40, 236, 112, 0.9)" }}>
+                                    {t("berilgan_qisqa")}: {formatWorkerAmount(givenAmt, appearance.currencyToReceive)} ({givenPct})
+                                  </span>
+                                  <span className="small-date" style={{ color: "rgba(255, 193, 7, 0.9)" }}>
+                                    {t("qoldiq_oylik")}: {formatWorkerAmount(remAmt, appearance.currencyToReceive)}
+                                  </span>
+                                </>
                               )}
-                            </h3>
-                            <span>{new Date(worker.createdAt).toLocaleDateString()}</span>
+                            </div>
+                            <div className="val-group">
+                              <p>{t("olgansumma")}:</p>
+                              <strong className="received">
+                                {formatWorkerAmount(appearance.amountAlreadyReceived, appearance.currencyAlreadyReceived)}
+                              </strong>
+                              <span className="small-date">
+                                {t("olgan")}: {appearance.dateAlreadyReceived}
+                              </span>
+                            </div>
                           </div>
                         </div>
 
-                        <div className="worker-values" style={{ width: '55%' }}>
-                          <div className="val-group">
-                            <p>{t("qilayotganishi")}</p>
-                            <strong>
-                              {appearance.currentWork || t("yo'q")} ({appearance.workPercent || "0%"})
-                            </strong>
+                        {appearanceHistory.length > 0 && (
+                          <div className="history-section" onClick={(e) => e.stopPropagation()}>
+                            <h4>{t("to'lovlartarixi")}:</h4>
+                            {appearanceHistory.map((h, hIdx) => {
+                              const isEntryPaid = h.type === "monthly_salary" ? Boolean(h.isPaid) : true;
+                              return (
+                                <div
+                                  key={h.id || hIdx}
+                                  className={`history-item monthly-history-cell ${isEntryPaid ? "history-paid-row" : ""}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="paid-checkbox history-paid-checkbox"
+                                    checked={isEntryPaid}
+                                    readOnly
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                    }}
+                                    style={{ cursor: "default" }}
+                                    aria-label={isEntryPaid ? t("worker_paid_status") : t("worker_unpaid_status")}
+                                  />
+                                  <span>{h.date}</span>
+                                  <span>
+                                    {formatWorkerAmount(h.amount, h.currency)}
+                                    {h.type === "monthly_salary" && parseFloat(h.givenAmount) > 0 && (
+                                      <small style={{ color: "rgba(204,194,255,0.65)", marginLeft: "6px" }}>
+                                        ({t("berilgan_qisqa")}: {h.givenAmount}/{h.totalAmount})
+                                      </small>
+                                    )}
+                                  </span>
+                                  <span
+                                    className="h-type"
+                                    style={{
+                                      color: isEntryPaid ? "rgb(40, 236, 112)" : "#ff8a8a",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    {isEntryPaid
+                                      ? t("tolandi")
+                                      : t("worker_unpaid_status")}
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
-                          <div className="val-group">
-                            <p>{t("olishikerak")}:</p>
-                            <strong className="to-receive">
-                              {formatWorkerAmount(appearance.amountToReceive, appearance.currencyToReceive)}
-                            </strong>
-                            <span className="small-date">
-                              {t("sana")}: {appearance.dateToGive}
-                            </span>
-                          </div>
-                          <div className="val-group">
-                            <p>{t("olgansumma")}:</p>
-                            <strong className="received">
-                              {formatWorkerAmount(appearance.amountAlreadyReceived, appearance.currencyAlreadyReceived)}
-                            </strong>
-                            <span className="small-date">
-                              {t("olgan")}: {appearance.dateAlreadyReceived}
-                            </span>
-                          </div>
-                        </div>
+                        )}
                       </div>
                     </div>
-                  </div>
-                ));
+                  );
+                });
               })()}
 
               {/* Circular stats below the card */}
@@ -591,7 +686,35 @@ setIsDetailModalOpen(true);
         />
       )}
 
-      {isDetailModalOpen && worker && (
+      {isDetailModalOpen && worker && (() => {
+        const activeDetail = selectedAppearance || worker;
+        const activeIsPaid = Boolean(
+          selectedAppearance ? selectedAppearance.isPaid : isWorkerPaid,
+        );
+        const activeDueAmt = parseFloat(activeDetail.amountToReceive) || 0;
+        const activeGivenAmt = parseFloat(activeDetail.givenThisMonthAmount) || 0;
+        const activeGivenPct =
+          activeDetail.givenThisMonthPercent ||
+          (activeDueAmt > 0 && activeGivenAmt > 0
+            ? `${Math.round((activeGivenAmt / activeDueAmt) * 10000) / 100}%`
+            : "0%");
+        const modalPaymentHistory = (
+          Array.isArray(selectedAppearance?.history) && selectedAppearance.history.length > 0
+            ? selectedAppearance.history
+            : Array.isArray(worker.paymentHistory) && worker.paymentHistory.length > 0
+              ? worker.paymentHistory
+              : Array.isArray(worker.history)
+                ? worker.history
+                : []
+        ).filter(
+          (h) =>
+            h.type === "monthly_salary" ||
+            h.type === "paid" ||
+            h.type === "archived" ||
+            (parseFloat(h.amount) > 0 && h.type !== "project_completed"),
+        );
+
+        return (
   <div
     className="modal-overlay"
     onClick={() => setIsDetailModalOpen(false)}
@@ -610,6 +733,11 @@ setIsDetailModalOpen(true);
         >
           <h2 style={{ margin: 0 }}>
             {worker.workerName}
+            {selectedAppearance?.objectName && (
+              <small style={{ fontSize: "0.85rem", fontWeight: 400, color: "rgba(146,151,223,0.85)", marginLeft: "10px" }}>
+                ({selectedAppearance.objectName})
+              </small>
+            )}
           </h2>
 
           {worker.workerCode && (
@@ -648,12 +776,17 @@ setIsDetailModalOpen(true);
               <p>{t("olishikerak")}:</p>
 
               <strong className="to-receive">
-                {formatWorkerAmount(worker.amountToReceive, worker.currencyToReceive)}
+                {formatWorkerAmount(activeDetail.amountToReceive, activeDetail.currencyToReceive)}
               </strong>
 
               <span className="small-date">
-                {t("sana")}: {worker.dateToGive}
+                {t("sana")}: {activeDetail.dateToGive}
               </span>
+              {!activeIsPaid && activeGivenAmt > 0 && (
+                <span className="small-date" style={{ color: "rgba(40, 236, 112, 0.9)" }}>
+                  {t("berilgan_qisqa")}: {formatWorkerAmount(activeGivenAmt, activeDetail.currencyToReceive)} ({activeGivenPct})
+                </span>
+              )}
             </div>
 
             <div className="work-field">
@@ -667,7 +800,7 @@ setIsDetailModalOpen(true);
                   fontWeight: "600"
                 }}
               >
-                {worker.currentWork || t("yo'q")}
+                {activeDetail.currentWork || t("yo'q")}
               </span>
             </div>
 
@@ -677,7 +810,7 @@ setIsDetailModalOpen(true);
               </label>
 
               <strong className="progress-text">
-                {worker.workPercent || "0%"}
+                {activeDetail.workPercent || "0%"}
               </strong>
             </div>
 
@@ -691,11 +824,11 @@ setIsDetailModalOpen(true);
               <p>{t("olgansumma")}:</p>
 
               <strong className="received">
-                {formatWorkerAmount(worker.amountAlreadyReceived, worker.currencyAlreadyReceived)}
+                {formatWorkerAmount(activeDetail.amountAlreadyReceived, activeDetail.currencyAlreadyReceived)}
               </strong>
 
               <span className="small-date">
-                {t("olgan")}: {worker.dateAlreadyReceived}
+                {t("olgan")}: {activeDetail.dateAlreadyReceived}
               </span>
             </div>
 
@@ -731,7 +864,7 @@ setIsDetailModalOpen(true);
         {/* СТАТУС ОПЛАТЫ */}
         <div
           className="payment-status"
-          data-paid={isWorkerPaid ? "true" : "false"}
+          data-paid={activeIsPaid ? "true" : "false"}
           style={{
             marginTop: "20px",
             padding: "15px 20px",
@@ -742,11 +875,66 @@ setIsDetailModalOpen(true);
             {t("to'langan") || "Оплата"}:
           </span>
 
-          {isWorkerPaid ? (
+          {activeIsPaid ? (
             <strong className="payment-status-value" style={{ color: "rgb(40, 236, 112)" }}>
-              ✓ {paidAmountDisplay || t("worker_paid_status")}
+              ✓ {selectedAppearance ? formatWorkerAmount(activeDetail.amountToReceive, activeDetail.currencyToReceive) : (paidAmountDisplay || t("worker_paid_status"))}
             </strong>
           ) : null}
+        </div>
+
+        {/* ИСТОРИЯ ПЛАТЕЖЕЙ */}
+        <div className="aboutBottom" style={{ marginTop: "20px" }}>
+          <h3>{t("to'lovlartarixi")}</h3>
+          <div className="project-history-list">
+            {modalPaymentHistory.length === 0 ? (
+              <p className="no-history">{t("tarix_mavjud_emas")}</p>
+            ) : (
+              modalPaymentHistory.slice().reverse().map((h, hIdx) => {
+                const isEntryPaid = h.type === "monthly_salary" ? Boolean(h.isPaid) : true;
+                return (
+                  <div
+                    key={h.id || `modal-ph-${hIdx}`}
+                    className={`history-item monthly-history-cell ${isEntryPaid ? "history-paid-row" : ""}`}
+                  >
+                    <input
+                      type="checkbox"
+                      className="paid-checkbox history-paid-checkbox"
+                      checked={isEntryPaid}
+                      readOnly
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      style={{ cursor: "default" }}
+                      aria-label={isEntryPaid ? t("worker_paid_status") : t("worker_unpaid_status")}
+                    />
+                    <span>{h.date}</span>
+                    <span>
+                      {formatWorkerAmount(h.amount, h.currency)}
+                      {h.type === "monthly_salary" && parseFloat(h.givenAmount) > 0 && (
+                        <small style={{ color: "rgba(204,194,255,0.65)", marginLeft: "6px" }}>
+                          ({t("berilgan_qisqa")}: {h.givenAmount}/{h.totalAmount})
+                        </small>
+                      )}
+                    </span>
+                    {h.objectName && (
+                      <span className="worker-object-name">{h.objectName}</span>
+                    )}
+                    <span
+                      className="h-type"
+                      style={{
+                        color: isEntryPaid ? "rgb(40, 236, 112)" : "#ff8a8a",
+                        fontWeight: 600,
+                        marginLeft: "auto",
+                      }}
+                    >
+                      {isEntryPaid ? t("tolandi") : t("worker_unpaid_status")}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
 
 
@@ -822,7 +1010,8 @@ setIsDetailModalOpen(true);
 
     </div>
   </div>
-)}
+        );
+      })()}
 
       {isCurrencyModalOpen && (
         <div
