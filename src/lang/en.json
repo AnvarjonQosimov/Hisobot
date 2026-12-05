@@ -366,7 +366,7 @@
   "admin_boss_account": "BOSS ACCOUNT",
   "admin_worker_email": "Worker email",
   "admin_not_set": "Not set",
-  "admin_registered_workers_for_account": "Workers registered through this account",
+  "admin_registered_workers_for_account": "Workers in this account",
   "admin_logout_title": "Log out of the panel?",
   "admin_logout_body": "Are you sure you want to log out of the administrator account?",
   "login_boss_access_denied": "This Google account does not have access. Use the button below to choose another account.",

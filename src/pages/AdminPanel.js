@@ -686,7 +686,7 @@ function AdminPanel() {
               </div>
               <div>
                 <span>{t("admin_registered_workers_for_account")}</span>
-                <strong>{selectedBoss.hasWorkerEmail ? selectedBoss.workerCount : 0}</strong>
+                <strong>{selectedBoss.workerCount}</strong>
               </div>
             </div>
             <button

@@ -372,7 +372,7 @@
   "admin_boss_account": "BOSS HISOBI",
   "admin_worker_email": "Ishchilar uchun email",
   "admin_not_set": "Ko'rsatilmagan",
-  "admin_registered_workers_for_account": "Ushbu hisob orqali ro'yxatdan o'tgan ishchilar",
+  "admin_registered_workers_for_account": "Ushbu hisobdagi ishchilar",
   "admin_logout_title": "Paneldan chiqilsinmi?",
   "admin_logout_body": "Administrator hisobidan chiqishni xohlaysizmi?",
   "login_boss_access_denied": "Tanlangan Google hisobida kirish huquqi yo'q. Quyidagi tugmani bosib, boshqa hisobni tanlang.",

@@ -366,7 +366,7 @@
   "admin_boss_account": "АККАУНТ БОССА",
   "admin_worker_email": "Email для работников",
   "admin_not_set": "Не указан",
-  "admin_registered_workers_for_account": "Рабочие, зарегистрированные через этот аккаунт",
+  "admin_registered_workers_for_account": "Рабочие в этом аккаунте",
   "admin_logout_title": "Выйти из панели?",
   "admin_logout_body": "Вы уверены, что хотите выйти из аккаунта администратора?",
   "login_boss_access_denied": "У выбранного аккаунта Google нет доступа. Нажмите кнопку ниже и выберите другой аккаунт.",

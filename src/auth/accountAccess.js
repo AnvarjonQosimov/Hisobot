@@ -14,6 +14,32 @@ export const ADMIN_EMAIL = "anvarqosimov153@gmail.com";
 
 export const isAdminEmail = (email) => email?.toLowerCase() === ADMIN_EMAIL;
 
+const countCabinetWorkers = (cabinet) => {
+  const workers = [
+    ...(Array.isArray(cabinet.workers) ? cabinet.workers : []),
+    ...(Array.isArray(cabinet.attendanceData?.workers)
+      ? cabinet.attendanceData.workers
+      : []),
+    ...(Array.isArray(cabinet.workerObjects)
+      ? cabinet.workerObjects.flatMap((object) =>
+        Array.isArray(object.workers) ? object.workers : [],
+      )
+      : []),
+  ];
+  const workerIds = new Set();
+  let workersWithoutId = 0;
+
+  workers.forEach((worker) => {
+    if (worker?.id === undefined || worker?.id === null) {
+      workersWithoutId += 1;
+    } else {
+      workerIds.add(String(worker.id));
+    }
+  });
+
+  return workerIds.size + workersWithoutId;
+};
+
 export const checkAccountAccess = async () => {
   const email = auth.currentUser?.email?.toLowerCase();
   if (email === ADMIN_EMAIL) {
@@ -65,14 +91,6 @@ export const getAdminDashboard = async () => {
   const cabinetSnapshots = await Promise.all(
     bossEmailsList.map((email) => getDoc(doc(db, "cabinets", email))),
   );
-  const workerEmailsByBoss = new Map();
-  workersSnapshot.forEach((workerDoc) => {
-    const bossEmail = workerDoc.data().bossEmail?.toLowerCase();
-    if (bossEmail) {
-      workerEmailsByBoss.set(bossEmail, (workerEmailsByBoss.get(bossEmail) || 0) + 1);
-    }
-  });
-
   const bosses = [...bossEmails]
     .map((email, index) => {
       const user = usersByEmail.get(email);
@@ -89,7 +107,7 @@ export const getAdminDashboard = async () => {
         managedAccountId: managedAccountsByEmail.get(email)?.documentId || null,
         hasWorkerEmail: Boolean(cabinet.globalWorkerEmail?.trim()),
         workerEmail: cabinet.globalWorkerEmail?.trim() || "",
-        workerCount: workerEmailsByBoss.get(email) || 0,
+        workerCount: countCabinetWorkers(cabinet),
         administrator: email === ADMIN_EMAIL,
       };
     })
