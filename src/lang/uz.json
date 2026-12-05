@@ -199,6 +199,8 @@
   "pr_ochirish_savol": "Ushbu yozuvni o'chirmoqchimisiz? Bu xarajat summasi byudjetga qaytariladi.",
   "pr_edit_confirm_title": "O'zgarishlarni tasdiqlash",
   "pr_edit_confirm_savol": "Ushbu xarajat ma'lumotlarini saqlashni xohlaysizmi?",
+  "sidebar_rename_confirm_title": "Nomni o'zgartirishni tasdiqlaysizmi?",
+  "sidebar_rename_confirm_message": "“{{name}}” yangi nomini saqlaysizmi?",
   "unit_dona": "dona",
   "unit_kg": "kg",
   "unit_t": "t",

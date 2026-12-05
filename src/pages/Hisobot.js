@@ -237,6 +237,7 @@ function Hisobot() {
   const [fileModalType, setFileModalType] = useState("project"); // "project", "branch", "object"
   const [deleteItemId, setDeleteItemId] = useState(null); // reuse for branch/object deletion
   const [editingItem, setEditingItem] = useState(null);
+  const [showRenameConfirm, setShowRenameConfirm] = useState(false);
 
   // Global Worker Email State
   const [globalWorkerEmail, setGlobalWorkerEmail] = useState("");
@@ -2877,6 +2878,15 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setEditingItem(null);
   };
 
+  const handleRequestAddProject = () => {
+    if (!newFileName.trim()) return;
+    if (editingItem) {
+      setShowRenameConfirm(true);
+      return;
+    }
+    handleAddProject();
+  };
+
   const confirmDeleteProject = () => {
     if (deleteProjectId) {
       setProjectFiles(projectFiles.filter(p => p.id !== deleteProjectId));
@@ -5177,6 +5187,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           className="confirm-overlay"
           onClick={() => {
             setIsFileModalOpen(false);
+            setShowRenameConfirm(false);
             setEditingItem(null);
             setNewFileName("");
           }}
@@ -5206,16 +5217,49 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 className="confirm-btn confirm-cancel"
                 onClick={() => {
                   setIsFileModalOpen(false);
+                  setShowRenameConfirm(false);
                   setEditingItem(null);
                   setNewFileName("");
                 }}
               >
                 {t("bekorqilish")}
               </button>
-              <button className="confirm-btn confirm-logout" style={{ backgroundColor: 'rgba(40, 236, 112, 0.1)', borderColor: 'rgba(40, 236, 112, 0.4)', color: 'rgb(40, 236, 112)' }} onClick={handleAddProject}>
+              <button className="confirm-btn confirm-logout" style={{ backgroundColor: 'rgba(40, 236, 112, 0.1)', borderColor: 'rgba(40, 236, 112, 0.4)', color: 'rgb(40, 236, 112)' }} onClick={handleRequestAddProject}>
                 {editingItem?.type === fileModalType
                   ? t("saqlash_btn")
                   : t("qo'shish")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRenameConfirm && isFileModalOpen && editingItem && (
+        <div
+          className="confirm-overlay"
+          onClick={() => setShowRenameConfirm(false)}
+        >
+          <div className="confirm-modal" onClick={(event) => event.stopPropagation()}>
+            <h2 className="confirm-message">{t("sidebar_rename_confirm_title")}</h2>
+            <p className="confirm-message">
+              {t("sidebar_rename_confirm_message", { name: newFileName.trim() })}
+            </p>
+            <div className="confirm-buttons">
+              <button
+                className="confirm-btn confirm-cancel"
+                onClick={() => setShowRenameConfirm(false)}
+              >
+                {t("yo'q")}
+              </button>
+              <button
+                className="confirm-btn confirm-logout"
+                style={{ backgroundColor: 'rgba(40, 236, 112, 0.1)', borderColor: 'rgba(40, 236, 112, 0.4)', color: 'rgb(40, 236, 112)' }}
+                onClick={() => {
+                  setShowRenameConfirm(false);
+                  handleAddProject();
+                }}
+              >
+                {t("ha")}
               </button>
             </div>
           </div>

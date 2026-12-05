@@ -199,6 +199,8 @@
   "pr_ochirish_savol": "Удалить эту запись? Сумма расхода вернётся в бюджет.",
   "pr_edit_confirm_title": "Подтверждение изменений",
   "pr_edit_confirm_savol": "Сохранить изменения этого расхода?",
+  "sidebar_rename_confirm_title": "Подтвердить переименование?",
+  "sidebar_rename_confirm_message": "Сохранить новое название «{{name}}»?",
   "unit_dona": "шт",
   "unit_kg": "кг",
   "unit_t": "т",

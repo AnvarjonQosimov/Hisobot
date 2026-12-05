@@ -199,6 +199,8 @@
   "pr_ochirish_savol": "Delete this record? The expense amount will be returned to the budget.",
   "pr_edit_confirm_title": "Confirm changes",
   "pr_edit_confirm_savol": "Save the changes to this expense?",
+  "sidebar_rename_confirm_title": "Confirm rename?",
+  "sidebar_rename_confirm_message": "Save the new name “{{name}}”?",
   "unit_dona": "pcs",
   "unit_kg": "kg",
   "unit_t": "t",
