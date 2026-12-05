@@ -236,6 +236,7 @@ function Hisobot() {
   const [activeWorkerObjectId, setActiveWorkerObjectId] = useState(null);
   const [fileModalType, setFileModalType] = useState("project"); // "project", "branch", "object"
   const [deleteItemId, setDeleteItemId] = useState(null); // reuse for branch/object deletion
+  const [editingItem, setEditingItem] = useState(null);
 
   // Global Worker Email State
   const [globalWorkerEmail, setGlobalWorkerEmail] = useState("");
@@ -1884,6 +1885,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         work: w.currentWork,
         percent: w.workPercent,
         objectName: workerObjects.find((object) => object.id === activeWorkerObjectId)?.name || "",
+        workerObjectId: activeWorkerObjectId,
         type: "project_completed"
       };
 
@@ -2751,9 +2753,87 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   };
   const handleAddProject = () => {
     if (!newFileName.trim()) return;
+    const nextName = newFileName.trim();
+    if (editingItem) {
+      if (editingItem.type !== fileModalType) {
+        console.error("The item type changed while its name was being edited.");
+        return;
+      }
+
+      if (editingItem.type === "project") {
+        setProjectFiles((items) =>
+          items.map((item) =>
+            String(item.id) === String(editingItem.id)
+              ? { ...item, name: nextName }
+              : item,
+          ),
+        );
+      } else if (editingItem.type === "branch") {
+        setOfficeBranches((items) =>
+          items.map((item) =>
+            String(item.id) === String(editingItem.id)
+              ? { ...item, name: nextName }
+              : item,
+          ),
+        );
+      } else if (editingItem.type === "object") {
+        const existingObject = workerObjects.find(
+          (object) => String(object.id) === String(editingItem.id),
+        );
+        if (!existingObject) {
+          console.error("Could not rename a worker object that no longer exists.");
+          setEditingItem(null);
+          setNewFileName("");
+          setIsFileModalOpen(false);
+          return;
+        }
+
+        const previousName = existingObject.name;
+        const hasUniqueName = workerObjects.filter(
+          (object) => object.name === previousName,
+        ).length === 1;
+        const belongsToObject = (item) =>
+          String(item.workerObjectId) === String(existingObject.id) ||
+          (hasUniqueName &&
+            (item.workerObjectId === undefined || item.workerObjectId === null) &&
+            item.objectName === previousName);
+        const updateObjectWorkerHistory = (worker) => {
+          if (!Array.isArray(worker.history)) return worker;
+          let changed = false;
+          const history = worker.history.map((item) => {
+            if (!belongsToObject(item)) return item;
+            changed = true;
+            return { ...item, objectName: nextName };
+          });
+          return changed ? { ...worker, history } : worker;
+        };
+
+        setWorkerObjects((objects) =>
+          objects.map((object) =>
+            String(object.id) !== String(existingObject.id)
+              ? object
+              : {
+                  ...object,
+                  name: nextName,
+                  workers: (Array.isArray(object.workers) ? object.workers : [])
+                    .map(updateObjectWorkerHistory),
+                },
+          ),
+        );
+        setWorkers((rootWorkers) =>
+          rootWorkers.map(updateObjectWorkerHistory),
+        );
+      }
+
+      setNewFileName("");
+      setIsFileModalOpen(false);
+      setEditingItem(null);
+      return;
+    }
+
     const newItem = {
       id: Date.now(),
-      name: newFileName.trim(),
+      name: nextName,
     };
 
     if (fileModalType === "project") {
@@ -2794,6 +2874,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
     setNewFileName("");
     setIsFileModalOpen(false);
+    setEditingItem(null);
   };
 
   const confirmDeleteProject = () => {
@@ -2874,7 +2955,18 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 {t("Ishchilar hisoboti") || "Ishchilar hisoboti"} <span>{">"}</span>
               </h2>
               <div className="project-list-container">
-                {!isAssistant && <h4 onClick={() => { setFileModalType("object"); setIsFileModalOpen(true); }}>+ {t("ob'ekt") || "Ob'ekt"}</h4>}
+                {!isAssistant && (
+                  <h4
+                    onClick={() => {
+                      setEditingItem(null);
+                      setNewFileName("");
+                      setFileModalType("object");
+                      setIsFileModalOpen(true);
+                    }}
+                  >
+                    + {t("ob'ekt") || "Ob'ekt"}
+                  </h4>
+                )}
                 <div className="project-items">
                   <div
                     className={`project-sidebar-item ${activeProjectId === null && activeBranchId === null && activeWorkerObjectId === null ? "active" : ""}`}
@@ -2906,15 +2998,37 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       }}
                     >
                       <span className="project-name">{obj.name}</span>
-                      {!isAssistant && <button
-                        className="delete-project-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteItemId({ type: 'object', id: obj.id });
-                        }}
-                      >
-                        🗑️
-                      </button>}
+                      {!isAssistant && (
+                        <div className="project-sidebar-actions">
+                          <button
+                            type="button"
+                            className="edit-project-btn"
+                            title={t("tahrirlash")}
+                            aria-label={t("tahrirlash")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setEditingItem({ type: "object", id: obj.id });
+                              setNewFileName(obj.name || "");
+                              setFileModalType("object");
+                              setIsFileModalOpen(true);
+                            }}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="delete-project-btn"
+                            title={t("ochirish_btn")}
+                            aria-label={t("ochirish_btn")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setDeleteItemId({ type: "object", id: obj.id });
+                            }}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2937,7 +3051,18 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 {t("o'fisxarajatlari")} <span>{">"}</span>
               </h2>
               <div className="project-list-container">
-                {!isAssistant && <h4 onClick={() => { setFileModalType("branch"); setIsFileModalOpen(true); }}>+ {t("filial") || "Filial"}</h4>}
+                {!isAssistant && (
+                  <h4
+                    onClick={() => {
+                      setEditingItem(null);
+                      setNewFileName("");
+                      setFileModalType("branch");
+                      setIsFileModalOpen(true);
+                    }}
+                  >
+                    + {t("filial") || "Filial"}
+                  </h4>
+                )}
                 <div className="project-items">
                   {officeBranches.map((branch) => (
                     <div
@@ -2954,15 +3079,37 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       }}
                     >
                       <span className="project-name">{branch.name}</span>
-                      {!isAssistant && <button
-                        className="delete-project-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteItemId({ type: 'branch', id: branch.id });
-                        }}
-                      >
-                        🗑️
-                      </button>}
+                      {!isAssistant && (
+                        <div className="project-sidebar-actions">
+                          <button
+                            type="button"
+                            className="edit-project-btn"
+                            title={t("tahrirlash")}
+                            aria-label={t("tahrirlash")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setEditingItem({ type: "branch", id: branch.id });
+                              setNewFileName(branch.name || "");
+                              setFileModalType("branch");
+                              setIsFileModalOpen(true);
+                            }}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="delete-project-btn"
+                            title={t("ochirish_btn")}
+                            aria-label={t("ochirish_btn")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setDeleteItemId({ type: "branch", id: branch.id });
+                            }}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2985,7 +3132,18 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 {t("qurilishxarajatlari")} <span>{">"}</span>
               </h2>
               <div className="project-list-container">
-                {!isAssistant && <h4 onClick={() => { setFileModalType("project"); setIsFileModalOpen(true); }}>+ {t("fayl") || "Fayl"}</h4>}
+                {!isAssistant && (
+                  <h4
+                    onClick={() => {
+                      setEditingItem(null);
+                      setNewFileName("");
+                      setFileModalType("project");
+                      setIsFileModalOpen(true);
+                    }}
+                  >
+                    + {t("fayl") || "Fayl"}
+                  </h4>
+                )}
                 <div className="project-items">
                   {projectFiles.map((project) => (
                     <div
@@ -3002,15 +3160,37 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       }}
                     >
                       <span className="project-name">{project.name}</span>
-                      {!isAssistant && <button
-                        className="delete-project-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteProjectId(project.id);
-                        }}
-                      >
-                        🗑️
-                      </button>}
+                      {!isAssistant && (
+                        <div className="project-sidebar-actions">
+                          <button
+                            type="button"
+                            className="edit-project-btn"
+                            title={t("tahrirlash")}
+                            aria-label={t("tahrirlash")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setEditingItem({ type: "project", id: project.id });
+                              setNewFileName(project.name || "");
+                              setFileModalType("project");
+                              setIsFileModalOpen(true);
+                            }}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="delete-project-btn"
+                            title={t("ochirish_btn")}
+                            aria-label={t("ochirish_btn")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setDeleteProjectId(project.id);
+                            }}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -4993,12 +5173,23 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
       {/* Project Creation Modal */}
       {isFileModalOpen && (
-        <div className="confirm-overlay" onClick={() => setIsFileModalOpen(false)}>
+        <div
+          className="confirm-overlay"
+          onClick={() => {
+            setIsFileModalOpen(false);
+            setEditingItem(null);
+            setNewFileName("");
+          }}
+        >
           <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
             <h2 className="confirm-message">
-              {fileModalType === "project" ? t("Yangi fayl qo'shish") : 
-               fileModalType === "branch" ? t("Yangi filial qo'shish") : 
-               t("Yangi ob'ekt qo'shish")}
+              {editingItem?.type === fileModalType
+                ? t("tahrirlash")
+                : fileModalType === "project"
+                  ? t("Yangi fayl qo'shish")
+                  : fileModalType === "branch"
+                    ? t("Yangi filial qo'shish")
+                    : t("Yangi ob'ekt qo'shish")}
             </h2>
             <input
               className="modal-input"
@@ -5011,11 +5202,20 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               autoFocus
             />
             <div className="confirm-buttons">
-              <button className="confirm-btn confirm-cancel" onClick={() => setIsFileModalOpen(false)}>
+              <button
+                className="confirm-btn confirm-cancel"
+                onClick={() => {
+                  setIsFileModalOpen(false);
+                  setEditingItem(null);
+                  setNewFileName("");
+                }}
+              >
                 {t("bekorqilish")}
               </button>
               <button className="confirm-btn confirm-logout" style={{ backgroundColor: 'rgba(40, 236, 112, 0.1)', borderColor: 'rgba(40, 236, 112, 0.4)', color: 'rgb(40, 236, 112)' }} onClick={handleAddProject}>
-                {t("qo'shish")}
+                {editingItem?.type === fileModalType
+                  ? t("saqlash_btn")
+                  : t("qo'shish")}
               </button>
             </div>
           </div>
