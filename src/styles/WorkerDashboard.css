@@ -649,3 +649,46 @@
         gap: 9px;
     }
 }
+
+@media (min-width: 769px) {
+    .WorkerDashboard .worker-item-main {
+        display: grid;
+        grid-template-columns: minmax(220px, 25%) minmax(0, 1fr);
+        align-items: start;
+        gap: clamp(16px, 2vw, 30px);
+    }
+
+    .WorkerDashboard .worker-info {
+        width: auto !important;
+        min-width: 0;
+    }
+
+    .WorkerDashboard .worker-values {
+        display: grid;
+        width: auto !important;
+        min-width: 0;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        justify-content: stretch;
+        gap: clamp(14px, 2vw, 32px);
+    }
+
+    .WorkerDashboard .val-group {
+        min-width: 0;
+    }
+
+    .WorkerDashboard .val-group strong,
+    .WorkerDashboard .val-group .small-date {
+        overflow-wrap: anywhere;
+    }
+}
+
+@media (max-width: 768px) {
+    .WorkerDashboard .worker-info,
+    .WorkerDashboard .worker-values {
+        width: 100% !important;
+    }
+
+    .WorkerDashboard .worker-info {
+        min-width: 0;
+    }
+}
