@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { createPortal } from "react-dom";
 import "../styles/Hisobot.css";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
@@ -7,6 +8,15 @@ import ProjectReport from "./ProjectReport";
 import BranchReport from "../components/BranchReport";
 import NewProject from "../images/new-project.png";
 import { db, auth } from "../Firebase/Firebase";
+import {
+  deleteCompletedWorkAttachment,
+  getCompletedWorkAttachmentFile,
+  getCompletedWorkAttachmentUrl,
+  isAttachmentApiConfigured,
+  MAX_COMPLETED_WORK_ATTACHMENT_BYTES,
+  MAX_COMPLETED_WORK_ATTACHMENTS,
+  uploadCompletedWorkAttachment,
+} from "../utils/completedWorkAttachments";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { signOut } from "firebase/auth";
 import FloatingCalculator from "../components/FloatingCalculator";
@@ -197,6 +207,33 @@ function Hisobot() {
   // History Edit & Delete State
   const [deleteHistoryData, setDeleteHistoryData] = useState(null);
   const [editingHistoryData, setEditingHistoryData] = useState(null);
+  const [selectedCompletedWork, setSelectedCompletedWork] = useState(null);
+  const [selectedCompletedWorkAttachmentPreview, setSelectedCompletedWorkAttachmentPreview] =
+    useState(null);
+  const [isCompletedWorkImageLightboxOpen, setIsCompletedWorkImageLightboxOpen] =
+    useState(false);
+  const [deletingCompletedWorkAttachmentId, setDeletingCompletedWorkAttachmentId] = useState(null);
+  const [completedWorkAttachmentMode, setCompletedWorkAttachmentMode] = useState("view");
+  const [selectedCompletedWorkFiles, setSelectedCompletedWorkFiles] = useState([]);
+  const [isUploadingCompletedWorkFiles, setIsUploadingCompletedWorkFiles] = useState(false);
+  const [completedWorkUploadProgress, setCompletedWorkUploadProgress] = useState(0);
+  const [completedWorkUploadError, setCompletedWorkUploadError] = useState("");
+
+  useEffect(() => {
+    const objectUrl = selectedCompletedWorkAttachmentPreview?.objectUrl;
+    return () => {
+      if (objectUrl?.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
+    };
+  }, [selectedCompletedWorkAttachmentPreview]);
+
+  useEffect(() => {
+    if (!isCompletedWorkImageLightboxOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setIsCompletedWorkImageLightboxOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isCompletedWorkImageLightboxOpen]);
 
   // Linear Stats State
   const [chartPeriod, setChartPeriod] = useState("week"); // day, week, month, year
@@ -2224,16 +2261,12 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   const handleEditHistorySave = () => {
     if (editingHistoryData) {
       saveForUndo({}, t("tahrirlash") || "Edit history");
+      const { workerId, index, ...editedFields } = editingHistoryData;
       updateCurrentWorkers(
         currentWorkers.map((w) => {
-          if (w.id === editingHistoryData.workerId) {
+          if (w.id === workerId) {
             const newHistory = [...(w.history || [])];
-            newHistory[editingHistoryData.index] = {
-              amount: editingHistoryData.amount,
-              currency: editingHistoryData.currency,
-              date: editingHistoryData.date,
-              type: editingHistoryData.type,
-            };
+            newHistory[index] = { ...newHistory[index], ...editedFields };
             return { ...w, history: newHistory };
           }
           return w;
@@ -2241,6 +2274,486 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       );
       setEditingHistoryData(null);
     }
+  };
+
+  const openCompletedWorkAttachments = (
+    workerId,
+    item,
+    historyIndex,
+    objectId = null,
+    mode = "view",
+  ) => {
+    setCompletedWorkUploadError("");
+    setSelectedCompletedWorkAttachmentPreview(null);
+    setIsCompletedWorkImageLightboxOpen(false);
+    setCompletedWorkAttachmentMode(mode);
+    setSelectedCompletedWork({
+      workerId,
+      workerName: selectedWorker?.workerName || "",
+      objectId,
+      historyIndex,
+      id: item.id || `completed-${workerId}-${Date.now()}-${historyIndex}`,
+      date: item.date || "",
+      work: item.work || "",
+      attachments: Array.isArray(item.attachments) ? item.attachments : [],
+    });
+    setSelectedCompletedWorkFiles([]);
+    setCompletedWorkUploadProgress(0);
+  };
+
+  const closeCompletedWorkAttachmentManager = () => {
+    if (isUploadingCompletedWorkFiles || deletingCompletedWorkAttachmentId) return;
+    setSelectedCompletedWork(null);
+    setSelectedCompletedWorkFiles([]);
+    setSelectedCompletedWorkAttachmentPreview(null);
+    setIsCompletedWorkImageLightboxOpen(false);
+    setCompletedWorkUploadError("");
+  };
+
+  const getCompletedWorkUploadErrorMessage = (error) => {
+    if (error?.code === "local-attachment-not-found") {
+      return t("completed_work_attachment_local_only");
+    }
+    if (error?.code === "file-too-large") {
+      return t("completed_work_attachment_size_limit");
+    }
+    if (error?.name === "QuotaExceededError" || error?.code === "QuotaExceededError") {
+      return t("completed_work_attachment_quota_exceeded");
+    }
+    if (error?.code === "local-storage-unavailable") {
+      return t("completed_work_attachment_local_storage_unavailable");
+    }
+    if (error?.code?.startsWith("local-storage")) {
+      return t("completed_work_attachment_local_storage_failed");
+    }
+    return t("completed_work_attachment_backend_failed");
+  };
+
+  const handleCompletedWorkCardKeyDown = (event, workerId, item, objectId = null) => {
+    if (event.target.closest?.("button")) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openCompletedWorkAttachments(workerId, item, item.historyIndex, objectId);
+  };
+
+  const handleCompletedWorkFileSelection = (event) => {
+    const newFiles = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (
+      !newFiles.length ||
+      !selectedCompletedWork ||
+      deletingCompletedWorkAttachmentId
+    ) {
+      return;
+    }
+    setCompletedWorkUploadError("");
+
+    const acceptableFiles = newFiles.filter((file) => {
+      if (file.size <= MAX_COMPLETED_WORK_ATTACHMENT_BYTES) return true;
+      window.alert(
+        `${file.name}: ${t("completed_work_attachment_size_limit") || "Each file must be 100 MB or less."}`,
+      );
+      return false;
+    });
+    const availableCount =
+      MAX_COMPLETED_WORK_ATTACHMENTS -
+      selectedCompletedWork.attachments.length -
+      selectedCompletedWorkFiles.length;
+    if (acceptableFiles.length > availableCount) {
+      window.alert(
+        t("completed_work_attachment_count_limit") ||
+          `You can attach up to ${MAX_COMPLETED_WORK_ATTACHMENTS} files to one completed work.`,
+      );
+    }
+    setSelectedCompletedWorkFiles((currentFiles) => [
+      ...currentFiles,
+      ...acceptableFiles.slice(0, Math.max(0, availableCount)),
+    ]);
+  };
+
+  const handleUploadCompletedWorkFiles = async () => {
+    if (
+      !selectedCompletedWork ||
+      !selectedCompletedWorkFiles.length ||
+      isUploadingCompletedWorkFiles ||
+      deletingCompletedWorkAttachmentId
+    ) {
+      return;
+    }
+    if (isAssistant) {
+      window.alert(t("completed_work_attachment_owner_only"));
+      return;
+    }
+    const ownerUid = auth.currentUser?.uid;
+    if (!ownerUid) {
+      window.alert(t("completed_work_attachment_owner_only"));
+      return;
+    }
+
+    const targetWorkers =
+      selectedCompletedWork.objectId === null
+        ? workers
+        : workerObjects.find(
+            (object) => String(object.id) === String(selectedCompletedWork.objectId),
+          )?.workers || [];
+    const targetWorker = targetWorkers.find(
+      (worker) => String(worker.id) === String(selectedCompletedWork.workerId),
+    );
+    if (!targetWorker?.history?.[selectedCompletedWork.historyIndex]) {
+      window.alert(t("completed_work_attachment_entry_missing"));
+      return;
+    }
+
+    const currentEntry = targetWorker.history[selectedCompletedWork.historyIndex];
+    const entryId = currentEntry.id || selectedCompletedWork.id;
+    const uploadedAttachments = [];
+    setIsUploadingCompletedWorkFiles(true);
+    setCompletedWorkUploadProgress(0);
+    setCompletedWorkUploadError("");
+
+    try {
+      for (let index = 0; index < selectedCompletedWorkFiles.length; index += 1) {
+        const file = selectedCompletedWorkFiles[index];
+        const attachment = await uploadCompletedWorkAttachment(file, {
+          ownerUid,
+          workerId: selectedCompletedWork.workerId,
+          entryId,
+          onProgress: (progress) => {
+            const overallProgress =
+              ((index + progress) / selectedCompletedWorkFiles.length) * 100;
+            setCompletedWorkUploadProgress(Math.round(overallProgress));
+          },
+        });
+        uploadedAttachments.push(attachment);
+      }
+
+      saveForUndo(
+        {},
+        `${t("completed_work_attachment_label")}: ${
+          selectedCompletedWork.work || selectedCompletedWork.date
+        }`,
+      );
+
+      const updateWorkerHistory = (worker) => {
+        if (String(worker.id) !== String(selectedCompletedWork.workerId)) return worker;
+        const history = Array.isArray(worker.history) ? [...worker.history] : [];
+        const historyItem = history[selectedCompletedWork.historyIndex];
+        if (!historyItem) return worker;
+        history[selectedCompletedWork.historyIndex] = {
+          ...historyItem,
+          id: entryId,
+          attachments: [
+            ...(Array.isArray(historyItem.attachments) ? historyItem.attachments : []),
+            ...uploadedAttachments,
+          ],
+        };
+        return { ...worker, history };
+      };
+
+      if (selectedCompletedWork.objectId === null) {
+        setWorkers((currentWorkers) => currentWorkers.map(updateWorkerHistory));
+        setSelectedWorker((currentWorker) =>
+          currentWorker &&
+          String(currentWorker.id) === String(selectedCompletedWork.workerId)
+            ? updateWorkerHistory(currentWorker)
+            : currentWorker,
+        );
+      } else {
+        setWorkerObjects((currentObjects) =>
+          currentObjects.map((object) =>
+            String(object.id) === String(selectedCompletedWork.objectId)
+              ? {
+                  ...object,
+                  workers: (Array.isArray(object.workers) ? object.workers : []).map(
+                    updateWorkerHistory,
+                  ),
+                }
+              : object,
+          ),
+        );
+      }
+
+      setSelectedCompletedWork((currentWork) =>
+        currentWork
+          ? {
+              ...currentWork,
+              id: entryId,
+              attachments: [...currentWork.attachments, ...uploadedAttachments],
+            }
+          : currentWork,
+      );
+      setSelectedCompletedWorkFiles([]);
+      setCompletedWorkUploadProgress(100);
+    } catch (error) {
+      console.error("Could not upload completed-work attachments:", error);
+      await Promise.all(
+        uploadedAttachments.map(async (attachment) => {
+          try {
+            await deleteCompletedWorkAttachment(attachment);
+          } catch (cleanupError) {
+            console.error("Could not clean up an incomplete attachment upload:", cleanupError);
+          }
+        }),
+      );
+      setCompletedWorkUploadProgress(0);
+      setCompletedWorkUploadError(getCompletedWorkUploadErrorMessage(error));
+    } finally {
+      setIsUploadingCompletedWorkFiles(false);
+    }
+  };
+
+  const handleOpenCompletedWorkAttachment = async (attachment) => {
+    const ownerUid = auth.currentUser?.uid;
+    const isLocalAttachment = Boolean(
+      ownerUid && attachment?.localId?.startsWith(`${ownerUid}:`),
+    );
+    const isBackendAttachment = Boolean(
+      ownerUid &&
+        attachment?.ownerUid === ownerUid &&
+        attachment?.storageType === "backend" &&
+        attachment?.id,
+    );
+    if (!isLocalAttachment && !isBackendAttachment) {
+      window.alert(t("completed_work_attachment_owner_only"));
+      return;
+    }
+    setCompletedWorkUploadError("");
+    try {
+      let previewAttachment = attachment;
+      let objectUrl;
+
+      if (isBackendAttachment) {
+        objectUrl = await getCompletedWorkAttachmentUrl(attachment, ownerUid);
+      } else if (!isAttachmentApiConfigured()) {
+        objectUrl = await getCompletedWorkAttachmentUrl(attachment, ownerUid);
+      } else {
+        const file = await getCompletedWorkAttachmentFile(attachment.localId, ownerUid);
+        try {
+          setIsUploadingCompletedWorkFiles(true);
+          setCompletedWorkUploadProgress(0);
+          const cloudAttachment = await uploadCompletedWorkAttachment(file, {
+            ownerUid,
+            workerId: selectedCompletedWork.workerId,
+            entryId: selectedCompletedWork.id,
+            onProgress: (progress) =>
+              setCompletedWorkUploadProgress(Math.round(progress * 100)),
+          });
+          previewAttachment = cloudAttachment;
+
+          const replaceAttachment = (candidate) =>
+            candidate.localId === attachment.localId ||
+            (attachment.id && candidate.id === attachment.id)
+              ? previewAttachment
+              : candidate;
+          const updateWorkerHistory = (worker) => {
+            if (String(worker.id) !== String(selectedCompletedWork.workerId)) return worker;
+            const history = Array.isArray(worker.history) ? [...worker.history] : [];
+            const historyItem = history[selectedCompletedWork.historyIndex];
+            if (!historyItem) return worker;
+            history[selectedCompletedWork.historyIndex] = {
+              ...historyItem,
+              id: historyItem.id || selectedCompletedWork.id,
+              attachments: (Array.isArray(historyItem.attachments)
+                ? historyItem.attachments
+                : []
+              ).map(replaceAttachment),
+            };
+            return { ...worker, history };
+          };
+
+          if (selectedCompletedWork.objectId === null) {
+            setWorkers((currentWorkers) => currentWorkers.map(updateWorkerHistory));
+            setSelectedWorker((currentWorker) =>
+              currentWorker &&
+              String(currentWorker.id) === String(selectedCompletedWork.workerId)
+                ? updateWorkerHistory(currentWorker)
+                : currentWorker,
+            );
+          } else {
+            setWorkerObjects((currentObjects) =>
+              currentObjects.map((object) =>
+                String(object.id) === String(selectedCompletedWork.objectId)
+                  ? {
+                      ...object,
+                      workers: (Array.isArray(object.workers) ? object.workers : []).map(
+                        updateWorkerHistory,
+                      ),
+                    }
+                  : object,
+              ),
+            );
+          }
+          setSelectedCompletedWork((currentWork) =>
+            currentWork
+              ? {
+                  ...currentWork,
+                  attachments: currentWork.attachments.map(replaceAttachment),
+                }
+              : currentWork,
+          );
+          objectUrl = await getCompletedWorkAttachmentUrl(previewAttachment, ownerUid);
+        } catch (migrationError) {
+          console.error("Could not migrate a local attachment to shared storage:", migrationError);
+          setCompletedWorkUploadError(getCompletedWorkUploadErrorMessage(migrationError));
+          objectUrl = URL.createObjectURL(file);
+        } finally {
+          setIsUploadingCompletedWorkFiles(false);
+          setCompletedWorkUploadProgress(0);
+        }
+      }
+
+      setSelectedCompletedWorkAttachmentPreview({
+        attachment: previewAttachment,
+        objectUrl,
+      });
+      setIsCompletedWorkImageLightboxOpen(false);
+    } catch (error) {
+      console.error("Could not open completed-work attachment:", error);
+      setCompletedWorkUploadError(getCompletedWorkUploadErrorMessage(error));
+    }
+  };
+
+  const handleDeleteCompletedWorkAttachment = async (attachment) => {
+    if (
+      !selectedCompletedWork ||
+      isAssistant ||
+      isUploadingCompletedWorkFiles ||
+      deletingCompletedWorkAttachmentId
+    ) {
+      return;
+    }
+    if (!window.confirm(t("completed_work_attachment_delete_confirm"))) return;
+
+    const attachmentKey = attachment.localId || attachment.id;
+    setDeletingCompletedWorkAttachmentId(attachmentKey);
+    setCompletedWorkUploadError("");
+    try {
+      await deleteCompletedWorkAttachment(attachment);
+      const isTargetAttachment = (candidate) =>
+        (attachment.localId && candidate.localId === attachment.localId) ||
+        (attachment.id && candidate.id === attachment.id);
+      const updateWorkerHistory = (worker) => {
+        if (String(worker.id) !== String(selectedCompletedWork.workerId)) return worker;
+        const history = Array.isArray(worker.history) ? [...worker.history] : [];
+        const historyItem = history[selectedCompletedWork.historyIndex];
+        if (!historyItem) return worker;
+        history[selectedCompletedWork.historyIndex] = {
+          ...historyItem,
+          attachments: (Array.isArray(historyItem.attachments)
+            ? historyItem.attachments
+            : []
+          ).filter((candidate) => !isTargetAttachment(candidate)),
+        };
+        return { ...worker, history };
+      };
+
+      if (selectedCompletedWork.objectId === null) {
+        setWorkers((currentWorkers) => currentWorkers.map(updateWorkerHistory));
+        setSelectedWorker((currentWorker) =>
+          currentWorker &&
+          String(currentWorker.id) === String(selectedCompletedWork.workerId)
+            ? updateWorkerHistory(currentWorker)
+            : currentWorker,
+        );
+      } else {
+        setWorkerObjects((currentObjects) =>
+          currentObjects.map((object) =>
+            String(object.id) === String(selectedCompletedWork.objectId)
+              ? {
+                  ...object,
+                  workers: (Array.isArray(object.workers) ? object.workers : []).map(
+                    updateWorkerHistory,
+                  ),
+                }
+              : object,
+          ),
+        );
+      }
+      setSelectedCompletedWork((currentWork) =>
+        currentWork
+          ? {
+              ...currentWork,
+              attachments: currentWork.attachments.filter(
+                (candidate) => !isTargetAttachment(candidate),
+              ),
+            }
+          : currentWork,
+      );
+    } catch (error) {
+      console.error("Could not delete completed-work attachment:", error);
+      setCompletedWorkUploadError(getCompletedWorkUploadErrorMessage(error));
+    } finally {
+      setDeletingCompletedWorkAttachmentId(null);
+    }
+  };
+
+  const renderCompletedWorkAttachments = (attachments) => {
+    if (!Array.isArray(attachments) || attachments.length === 0) return null;
+    return (
+      <div className="completed-work-attachment-chips">
+        {attachments.map((attachment) => {
+          const ownerUid = auth.currentUser?.uid;
+          const canOpen = Boolean(
+            ownerUid &&
+              (attachment.localId?.startsWith(`${ownerUid}:`) ||
+                (attachment.ownerUid === ownerUid &&
+                  attachment.storageType === "backend" &&
+                  attachment.id)),
+          );
+          const attachmentKey = attachment.localId || attachment.id || attachment.name;
+          const icon = attachment.type?.startsWith("image/")
+            ? "🖼️"
+            : attachment.type?.startsWith("video/")
+              ? "🎬"
+              : "📎";
+          const content = (
+            <>
+              <span aria-hidden="true">{icon}</span>
+              <span className="completed-work-attachment-name">{attachment.name}</span>
+            </>
+          );
+          return canOpen ? (
+            <div className="completed-work-attachment-chip-row" key={attachmentKey}>
+              <button
+                type="button"
+                className="completed-work-attachment-chip"
+                disabled={Boolean(deletingCompletedWorkAttachmentId)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  handleOpenCompletedWorkAttachment(attachment);
+                }}
+                title={attachment.name}
+              >
+                {content}
+              </button>
+              {!isAssistant && (
+                <button
+                  type="button"
+                  className="completed-work-attachment-chip-delete"
+                  disabled={Boolean(deletingCompletedWorkAttachmentId)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleDeleteCompletedWorkAttachment(attachment);
+                  }}
+                  title={t("completed_work_attachment_delete")}
+                  aria-label={`${t("completed_work_attachment_delete")} ${attachment.name}`}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ) : (
+            <span
+              className="completed-work-attachment-chip unavailable"
+              key={attachmentKey}
+              title={t("completed_work_attachment_local_only")}
+            >
+              {content}
+            </span>
+          );
+        })}
+      </div>
+    );
   };
 
   const handleTogglePaid = (id) => {
@@ -5701,27 +6214,85 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 <div className="project-history-list">
                   {(() => {
                     if (activeWorkerObjectId === null) {
-                      const completedObjectNames = [
-                        ...getWorkerObjectWorkHistory(selectedWorker.id)
-                          .map((item) => item.objectName),
-                        ...(selectedWorker.history || [])
-                          .filter((item) =>
-                            (item.type === "project_completed" || item.type === "archived") &&
-                            item.objectName,
-                          )
-                          .map((item) => item.objectName),
-                        ...(selectedWorker.objectWorkHistory || [])
-                          .filter((item) => item.objectName)
-                          .map((item) => item.objectName),
-                      ].filter((name, index, names) => name && names.indexOf(name) === index);
+                      const rootHistory = (Array.isArray(selectedWorker.history)
+                        ? selectedWorker.history
+                        : [])
+                        .map((item, historyIndex) => ({
+                          ...item,
+                          historyIndex,
+                          workerObjectId: null,
+                        }))
+                        .filter(
+                          (item) =>
+                            item.type === "project_completed" || item.type === "archived",
+                        );
+                      const completedHistory = [
+                        ...rootHistory,
+                        ...getWorkerObjectWorkHistory(selectedWorker.id),
+                      ].filter((item) => !item.isCurrent);
 
-                      if (completedObjectNames.length === 0) {
+                      if (completedHistory.length === 0) {
                         return <p className="no-history">{t("tarix_mavjud_emas")}</p>;
                       }
 
-                      return completedObjectNames.map((objectName) => (
-                        <div key={objectName} className="project-history-item">
-                          <span className="worker-object-name">{objectName}</span>
+                      return completedHistory.slice().reverse().map((item, index) => (
+                        <div
+                          key={`${item.workerObjectId ?? "root"}-${item.id || item.historyIndex || index}`}
+                          className="project-history-item"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={t("completed_work_attach_files")}
+                          onClick={(event) => {
+                            if (event.target.closest?.("button")) return;
+                            openCompletedWorkAttachments(
+                              selectedWorker.id,
+                              item,
+                              item.historyIndex,
+                              item.workerObjectId,
+                            );
+                          }}
+                          onKeyDown={(event) =>
+                            handleCompletedWorkCardKeyDown(
+                              event,
+                              selectedWorker.id,
+                              item,
+                              item.workerObjectId,
+                            )
+                          }
+                        >
+                          <div className="history-main">
+                            <div className="history-text">
+                              <strong>{item.work || t("noma'lum_ish")}</strong>
+                              <span>{item.percent || "100%"}</span>
+                              <span className="worker-object-name">
+                                {item.objectName || t("barcha_ishchilar")}
+                              </span>
+                            </div>
+                            {!isAssistant && (
+                              <button
+                                type="button"
+                                className="work-attachment-button"
+                                onClick={() =>
+                                  openCompletedWorkAttachments(
+                                    selectedWorker.id,
+                                    item,
+                                    item.historyIndex,
+                                    item.workerObjectId,
+                                    "upload",
+                                  )
+                                }
+                                title={t("completed_work_attach_files")}
+                                aria-label={t("completed_work_attach_files")}
+                              >
+                                +
+                              </button>
+                            )}
+                          </div>
+                          {item.date && (
+                            <div className="history-details">
+                              <small>{item.date}</small>
+                            </div>
+                          )}
                         </div>
                       ));
                     }
@@ -5736,7 +6307,39 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     }
 
                     return objectHistory.slice().reverse().map((item, index) => (
-                      <div key={`${item.date || "work"}-${item.historyIndex ?? index}`} className="project-history-item">
+                      <div
+                        key={`${item.workerObjectId}-${item.id || item.date || "work"}-${item.historyIndex ?? index}`}
+                        className="project-history-item"
+                        role={item.isCurrent ? undefined : "button"}
+                        tabIndex={item.isCurrent ? undefined : 0}
+                        aria-label={
+                          item.isCurrent ? undefined : t("completed_work_attach_files")
+                        }
+                        onClick={
+                          item.isCurrent
+                            ? undefined
+                            : (event) => {
+                                if (event.target.closest?.("button")) return;
+                                openCompletedWorkAttachments(
+                                  selectedWorker.id,
+                                  item,
+                                  item.historyIndex,
+                                  activeWorkerObjectId,
+                                );
+                              }
+                        }
+                        onKeyDown={
+                          item.isCurrent
+                            ? undefined
+                            : (event) =>
+                                handleCompletedWorkCardKeyDown(
+                                  event,
+                                  selectedWorker.id,
+                                  item,
+                                  activeWorkerObjectId,
+                                )
+                        }
+                      >
                         <div className="history-main">
                           <div className="history-text">
                             <strong>
@@ -5745,21 +6348,42 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                             <span>{item.percent || "100%"}</span>
                             <span className="worker-object-name">{item.objectName}</span>
                           </div>
-                          {!item.isCurrent && !isAssistant && (
-                            <button
-                              className="delete-history-btn"
-                              onClick={() =>
-                                handleDeleteHistoryProject(
-                                  selectedWorker.id,
-                                  item.historyIndex,
-                                  activeWorkerObjectId,
-                                )
-                              }
-                              title={t("ochirish_btn")}
-                            >
-                              ✕
-                            </button>
-                          )}
+                          <div className="project-history-actions">
+                            {!item.isCurrent && !isAssistant && (
+                              <button
+                                type="button"
+                                className="work-attachment-button"
+                                onClick={() =>
+                                  openCompletedWorkAttachments(
+                                    selectedWorker.id,
+                                    item,
+                                    item.historyIndex,
+                                    activeWorkerObjectId,
+                                    "upload",
+                                  )
+                                }
+                                title={t("completed_work_attach_files")}
+                                aria-label={t("completed_work_attach_files")}
+                              >
+                                +
+                              </button>
+                            )}
+                            {!item.isCurrent && !isAssistant && (
+                              <button
+                                className="delete-history-btn"
+                                onClick={() =>
+                                  handleDeleteHistoryProject(
+                                    selectedWorker.id,
+                                    item.historyIndex,
+                                    activeWorkerObjectId,
+                                  )
+                                }
+                                title={t("ochirish_btn")}
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <div className="history-details">
                           {item.date && <small>{item.date}</small>}
@@ -5787,7 +6411,274 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
             </div>
           </div>
         </div>
-      )} </> ) : null}
+      )}
+
+      {selectedCompletedWork &&
+        createPortal(
+        <div
+          className="completed-work-attachment-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeCompletedWorkAttachmentManager();
+          }}
+        >
+          <section
+            className="completed-work-attachment-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="completed-work-attachment-title"
+          >
+            <header className="completed-work-attachment-header">
+              <div>
+                <h2 id="completed-work-attachment-title">
+                  {t("completed_work_attachment_title")}
+                </h2>
+                <p>
+                  {[selectedCompletedWork.work, selectedCompletedWork.date]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="completed-work-attachment-close"
+                disabled={
+                  isUploadingCompletedWorkFiles || Boolean(deletingCompletedWorkAttachmentId)
+                }
+                onClick={closeCompletedWorkAttachmentManager}
+                aria-label={t("yopish")}
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="completed-work-attachment-body">
+              <div className="completed-work-attachment-section">
+                <h3>{t("completed_work_attachment_existing")}</h3>
+                {selectedCompletedWork.attachments.length ? (
+                  renderCompletedWorkAttachments(selectedCompletedWork.attachments)
+                ) : (
+                  <p className="completed-work-attachment-empty">
+                    {t("completed_work_attachment_empty")}
+                  </p>
+                )}
+              </div>
+              <p className="completed-work-attachment-local-notice">
+                {t(
+                  isAttachmentApiConfigured()
+                    ? "completed_work_attachment_local_notice"
+                    : "completed_work_attachment_api_unconfigured_notice",
+                )}
+              </p>
+
+              {selectedCompletedWorkAttachmentPreview && (
+                <section className="completed-work-attachment-preview">
+                  <div className="completed-work-attachment-preview-header">
+                    <h3 title={selectedCompletedWorkAttachmentPreview.attachment.name}>
+                      {selectedCompletedWorkAttachmentPreview.attachment.name}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCompletedWorkAttachmentPreview(null);
+                        setIsCompletedWorkImageLightboxOpen(false);
+                      }}
+                      aria-label={t("yopish")}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  {selectedCompletedWorkAttachmentPreview.attachment.type?.startsWith(
+                    "image/",
+                  ) ? (
+                    <>
+                      <div
+                        className="completed-work-attachment-image-stage"
+                        onClick={() => setIsCompletedWorkImageLightboxOpen(true)}
+                      >
+                        <img
+                          className="completed-work-attachment-preview-image"
+                          src={selectedCompletedWorkAttachmentPreview.objectUrl}
+                          alt={selectedCompletedWorkAttachmentPreview.attachment.name}
+                        />
+                      </div>
+                    </>
+                  ) : selectedCompletedWorkAttachmentPreview.attachment.type?.startsWith(
+                      "video/",
+                    ) ? (
+                    <video
+                      className="completed-work-attachment-preview-video"
+                      src={selectedCompletedWorkAttachmentPreview.objectUrl}
+                      controls
+                      preload="metadata"
+                    >
+                      {t("completed_work_attachment_preview_unsupported")}
+                    </video>
+                  ) : selectedCompletedWorkAttachmentPreview.attachment.type ===
+                    "application/pdf" ? (
+                    <iframe
+                      className="completed-work-attachment-preview-pdf"
+                      src={selectedCompletedWorkAttachmentPreview.objectUrl}
+                      title={selectedCompletedWorkAttachmentPreview.attachment.name}
+                    />
+                  ) : (
+                    <div className="completed-work-attachment-preview-download">
+                      <p>{t("completed_work_attachment_preview_unsupported")}</p>
+                      <a
+                        href={selectedCompletedWorkAttachmentPreview.objectUrl}
+                        download={selectedCompletedWorkAttachmentPreview.attachment.name}
+                      >
+                        {t("completed_work_attachment_download")}
+                      </a>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {completedWorkAttachmentMode === "upload" && !isAssistant && (
+                <>
+                  <label
+                    className={`completed-work-attachment-picker${
+                      isAttachmentApiConfigured() ? "" : " is-disabled"
+                    }`}
+                    aria-disabled={!isAttachmentApiConfigured()}
+                  >
+                    <input
+                      type="file"
+                      multiple
+                      onChange={handleCompletedWorkFileSelection}
+                      disabled={
+                        isUploadingCompletedWorkFiles ||
+                        Boolean(deletingCompletedWorkAttachmentId) ||
+                        !isAttachmentApiConfigured()
+                      }
+                    />
+                    <span className="completed-work-attachment-picker-icon">+</span>
+                    <span>
+                      <strong>{t("completed_work_attachment_choose")}</strong>
+                      <small>{t("completed_work_attachment_limit")}</small>
+                    </span>
+                  </label>
+
+                  {selectedCompletedWorkFiles.length > 0 && (
+                    <div className="completed-work-selected-files">
+                      {selectedCompletedWorkFiles.map((file, index) => (
+                        <div className="completed-work-selected-file" key={`${file.name}-${index}`}>
+                          <span className="completed-work-selected-file-name" title={file.name}>
+                            {file.name}
+                          </span>
+                          <small>{(file.size / (1024 * 1024)).toFixed(1)} MB</small>
+                          {!isUploadingCompletedWorkFiles && !deletingCompletedWorkAttachmentId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedCompletedWorkFiles((files) =>
+                                  files.filter((_, fileIndex) => fileIndex !== index),
+                                )
+                              }
+                              aria-label={`${t("completed_work_attachment_remove")} ${file.name}`}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {completedWorkUploadError && (
+                <p className="completed-work-attachment-error" role="alert">
+                  {completedWorkUploadError}
+                </p>
+              )}
+
+              {isUploadingCompletedWorkFiles && (
+                <div
+                  className="completed-work-upload-progress"
+                  role="progressbar"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow={completedWorkUploadProgress}
+                  aria-label={t("completed_work_attachment_uploading")}
+                >
+                  <div>
+                    <span>{t("completed_work_attachment_uploading")}</span>
+                    <span>{completedWorkUploadProgress}%</span>
+                  </div>
+                  <div className="completed-work-upload-progress-track">
+                    <span style={{ width: `${completedWorkUploadProgress}%` }} />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <footer className="completed-work-attachment-footer">
+              <button
+                type="button"
+                className="completed-work-attachment-cancel"
+                disabled={
+                  isUploadingCompletedWorkFiles || Boolean(deletingCompletedWorkAttachmentId)
+                }
+                onClick={closeCompletedWorkAttachmentManager}
+              >
+                {t("yopish")}
+              </button>
+              {completedWorkAttachmentMode === "upload" && !isAssistant && (
+                <button
+                  type="button"
+                  className="completed-work-attachment-save"
+                  disabled={
+                    !selectedCompletedWorkFiles.length ||
+                    isUploadingCompletedWorkFiles ||
+                    Boolean(deletingCompletedWorkAttachmentId) ||
+                    !isAttachmentApiConfigured()
+                  }
+                  onClick={handleUploadCompletedWorkFiles}
+                >
+                  {isUploadingCompletedWorkFiles
+                    ? t("completed_work_attachment_uploading")
+                    : t("completed_work_attachment_upload")}
+                </button>
+              )}
+            </footer>
+          </section>
+        </div>,
+        document.body,
+      )}
+      {isCompletedWorkImageLightboxOpen &&
+        selectedCompletedWorkAttachmentPreview &&
+        createPortal(
+          <div
+            className="completed-work-image-lightbox"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setIsCompletedWorkImageLightboxOpen(false);
+              }
+            }}
+          >
+            <div
+              className="completed-work-image-lightbox-content"
+              role="dialog"
+              aria-modal="true"
+            >
+              <button
+                type="button"
+                className="completed-work-image-lightbox-close"
+                onClick={() => setIsCompletedWorkImageLightboxOpen(false)}
+                aria-label={t("yopish")}
+              >
+                ×
+              </button>
+              <img
+                src={selectedCompletedWorkAttachmentPreview.objectUrl}
+                alt={selectedCompletedWorkAttachmentPreview.attachment.name}
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
+      </> ) : null}
     </div>
   );
 }

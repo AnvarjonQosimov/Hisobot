@@ -7,7 +7,6 @@ const firebaseConfig = {
   apiKey: "AIzaSyAxp5nDt3zA0df6_GpKPa3UpICAg46OLng",
   authDomain: "loginforofficereport.firebaseapp.com",
   projectId: "loginforofficereport",
-  storageBucket: "loginforofficereport.firebasestorage.app",
   messagingSenderId: "410103212827",
   appId: "1:410103212827:web:89344319faf08deebb41be",
   measurementId: "G-X25R1XW5TP"
