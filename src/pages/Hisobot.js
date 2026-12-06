@@ -204,6 +204,7 @@ function Hisobot() {
   // Detail Modal State
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [selectedWorker, setSelectedWorker] = useState(null);
+  const [isContractListModalOpen, setIsContractListModalOpen] = useState(false);
   const [newProjectConfirmId, setNewProjectConfirmId] = useState(null);
 
   // Responsive State
@@ -3964,24 +3965,23 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 <h3>{t("boshlang'ichbalans")}:</h3>
                 <p>{getInitialBalanceDisplay()}</p>
               </div>
-              <div className="statistic8">
+              <div
+                className="statistic8 contract-summary-statistic"
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsContractListModalOpen(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setIsContractListModalOpen(true);
+                  }
+                }}
+              >
                 <h3>{t("shartnoma_summasi")}:</h3>
                 <p>{getContractAmountDisplay()}</p>
-                {activeContracts.length > 0 && (
-                  <div className="contract-names-summary">
-                    {activeContracts.map((c, cIdx) => (
-                      <div key={c.id || cIdx} className="contract-name-chip">
-                        <span>
-                          {c.name}
-                          {c.objectName ? ` (${c.objectName})` : ""}:
-                        </span>
-                        <strong>
-                          {(parseFloat(c.amount) || 0).toLocaleString()} {c.currency === "sum" ? t("som") : "$"}
-                        </strong>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <small className="contract-view-hint">
+                  {t("click_to_view_contracts") || "Click to view contracts"}
+                </small>
               </div>
               <div className="statistic9">
                 <h3>{t("shartnoma_qoldiq")}:</h3>
@@ -4867,6 +4867,79 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           </div>
         </div>
       )}
+      {isContractListModalOpen && (
+        <div
+          className="modal-overlay contract-list-overlay"
+          onClick={() => setIsContractListModalOpen(false)}
+        >
+          <div
+            className="modal-container contract-list-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <h2>{t("shartnomalar_royxati") || "Contracts"}</h2>
+                <p>{t("shartnoma_summasi_desc") || "Contract details"}</p>
+              </div>
+              <button
+                className="close-btn"
+                onClick={() => setIsContractListModalOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-body contract-list-modal-body">
+              {activeContracts.length > 0 ? (
+                <div className="contracts-list-items">
+                  {activeContracts.map((contract) => (
+                    <div
+                      key={`${contract.objectId ?? "root"}-${contract.id}`}
+                      className="contract-list-item"
+                    >
+                      <div className="contract-list-info">
+                        <strong>{contract.name}</strong>
+                        {contract.objectName && <small>{contract.objectName}</small>}
+                        <span>
+                          {(parseFloat(contract.amount) || 0).toLocaleString()}{" "}
+                          {contract.currency === "sum" ? t("som") : "$"}
+                        </span>
+                      </div>
+                      {!isAssistant && (
+                        <div className="contract-list-actions">
+                          <button
+                            type="button"
+                            title={t("tahrirlash")}
+                            onClick={() => {
+                              setIsContractListModalOpen(false);
+                              setBalanceMode("contract");
+                              setBalansQoshish(true);
+                              handleEditContractClick(contract);
+                            }}
+                          >
+                            ✏️
+                          </button>
+                          <button
+                            type="button"
+                            title={t("o'chirish")}
+                            onClick={() => handleDeleteContract(contract)}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="contract-list-empty">
+                  {t("contracts_empty") || "No contracts yet."}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {isBalanceHistoryOpen && (
         <div className="modal-overlay balance-history-overlay" onClick={() => setIsBalanceHistoryOpen(false)}>
           <div className="modal-container balance-history-modal" onClick={(event) => event.stopPropagation()}>

@@ -598,5 +598,7 @@
   "contract_action_label": "Shartnomani saqlash",
   "contract_delete_label": "Shartnomani o'chirish",
   "contract_save_confirm": "Shartnomani saqlamoqchimisiz?",
-  "contract_delete_confirm": "Shartnomani o'chirmoqchimisiz?"
+  "contract_delete_confirm": "Shartnomani o'chirmoqchimisiz?",
+  "click_to_view_contracts": "Shartnomalarni ko'rish uchun bosing",
+  "contracts_empty": "Hozircha shartnomalar yo'q."
 }

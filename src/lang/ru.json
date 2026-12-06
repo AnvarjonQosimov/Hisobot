@@ -592,5 +592,7 @@
   "contract_action_label": "Сохранение договора",
   "contract_delete_label": "Удаление договора",
   "contract_save_confirm": "Сохранить договор?",
-  "contract_delete_confirm": "Удалить договор?"
+  "contract_delete_confirm": "Удалить договор?",
+  "click_to_view_contracts": "Нажмите, чтобы посмотреть договоры",
+  "contracts_empty": "Договоров пока нет."
 }

@@ -2906,3 +2906,56 @@
         flex: 1;
     }
 }
+
+.contract-summary-statistic {
+    cursor: pointer;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.contract-summary-statistic:hover,
+.contract-summary-statistic:focus-visible {
+    outline: none;
+    border-color: rgba(161, 161, 241, 0.55);
+    background: rgba(161, 161, 241, 0.08);
+    transform: translateY(-2px);
+}
+
+.contract-summary-statistic p {
+    pointer-events: none;
+}
+
+.contract-summary-statistic:hover .contract-view-hint,
+.contract-summary-statistic:focus-visible .contract-view-hint {
+    color: rgb(204, 194, 255);
+}
+
+.contract-view-hint {
+    display: block;
+    margin-top: 5px;
+    color: rgba(204, 194, 255, 0.65);
+    font-size: 11px;
+}
+
+.contract-list-modal {
+    max-width: 620px;
+}
+
+.contract-list-modal-body .contracts-list-items {
+    max-height: min(60vh, 480px);
+}
+
+.contract-list-info small {
+    color: rgba(204, 194, 255, 0.65);
+    font-size: 11px;
+}
+
+.contract-list-empty {
+    margin: 0;
+    padding: 18px 8px;
+    color: rgba(204, 194, 255, 0.65);
+    text-align: center;
+}

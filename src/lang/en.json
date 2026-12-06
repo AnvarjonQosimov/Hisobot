@@ -592,5 +592,7 @@
   "contract_action_label": "Save contract",
   "contract_delete_label": "Delete contract",
   "contract_save_confirm": "Save this contract?",
-  "contract_delete_confirm": "Delete this contract?"
+  "contract_delete_confirm": "Delete this contract?",
+  "click_to_view_contracts": "Click to view contracts",
+  "contracts_empty": "No contracts yet."
 }
