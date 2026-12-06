@@ -1289,6 +1289,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
   const handleAddWorkerClick = () => {
     handleAddWorkerModalClose(); // Reset all states
+    setIncludeInAllWorkers(true);
     setAddWorkerModal(true);
   };
 
@@ -1926,7 +1927,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         ? "dollar"
         : worker.currencyAlreadyReceived,
     );
-    setIncludeInAllWorkers(Boolean(worker.includeInAllWorkers));
+    setIncludeInAllWorkers(worker.includeInAllWorkers !== false);
     setSelectedContractId(worker.contractId || "");
     const normalizedGiven = normalizeAmountString(worker.givenThisMonthAmount || "");
     setGivenThisMonthAmount(normalizedGiven);
