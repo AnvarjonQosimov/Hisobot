@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import "../styles/WorkerDashboard.css";
 import "../styles/Hisobot.css";
@@ -75,6 +75,7 @@ const [selectedCompletedWork, setSelectedCompletedWork] = useState(null);
 const [completedWorkAttachmentMode, setCompletedWorkAttachmentMode] = useState("view");
 const [selectedAttachmentPreview, setSelectedAttachmentPreview] = useState(null);
 const [isAttachmentImageLightboxOpen, setIsAttachmentImageLightboxOpen] = useState(false);
+const [loadedWorkMedia, setLoadedWorkMedia] = useState([]);
 const [selectedAttachmentFiles, setSelectedAttachmentFiles] = useState([]);
 const [attachmentError, setAttachmentError] = useState("");
 const [attachmentProgress, setAttachmentProgress] = useState(0);
@@ -99,12 +100,12 @@ useEffect(() => {
   return () => window.removeEventListener("keydown", handleKeyDown);
 }, [attachmentDeleteConfirmation, isAttachmentImageLightboxOpen]);
 
-const getWorkerAttachmentContext = (work = selectedCompletedWork) => ({
+const getWorkerAttachmentContext = useCallback((work = selectedCompletedWork) => ({
   ownerUid: auth.currentUser?.uid,
   workerId: String(getStoredWorkerId()),
   entryId: work?.id,
   bossEmail: localStorage.getItem("bossEmail")?.toLowerCase() || "",
-});
+}), [selectedCompletedWork]);
 
 const openWorkerCompletedWork = (item, mode = "view") => {
   const context = getWorkerAttachmentContext();
@@ -151,7 +152,7 @@ const openWorkerCompletedWork = (item, mode = "view") => {
     });
 };
 
-const getWorkerAttachmentName = (attachment) => {
+const getWorkerAttachmentName = useCallback((attachment) => {
   if (typeof attachment === "object" && (attachment.name || attachment.fileName || attachment.filename)) {
     return attachment.name || attachment.fileName || attachment.filename;
   }
@@ -169,16 +170,97 @@ const getWorkerAttachmentName = (attachment) => {
     }
   }
   return t("completed_work_attachment_title");
-};
+}, [t]);
 
-const getWorkerAttachmentType = (attachment) => {
+const getWorkerAttachmentType = useCallback((attachment) => {
   if (attachment?.type) return attachment.type;
   const filename = getWorkerAttachmentName(attachment).toLowerCase();
   if (/\.(png|jpe?g|gif|webp|bmp|svg)$/.test(filename)) return "image/*";
   if (/\.(mp4|webm|mov|m4v)$/.test(filename)) return "video/*";
   if (filename.endsWith(".pdf")) return "application/pdf";
   return "application/octet-stream";
+}, [getWorkerAttachmentName]);
+
+const isWorkerMediaAttachment = useCallback((attachment) => {
+  const type = getWorkerAttachmentType(attachment);
+  return type.startsWith("image/") || type.startsWith("video/");
+}, [getWorkerAttachmentType]);
+
+const canOpenWorkerAttachment = (attachment) => {
+  const ownerUid = auth.currentUser?.uid;
+  return (
+    Boolean(attachment?.storageType === "backend" && attachment.id) ||
+    Boolean(typeof attachment?.url === "string" && /^https?:\/\//i.test(attachment.url)) ||
+    Boolean(typeof attachment === "string" && /^https?:\/\//i.test(attachment)) ||
+    Boolean(
+      typeof attachment?.localId === "string" &&
+        attachment.localId.startsWith(`${ownerUid}:`),
+    )
+  );
 };
+
+const canDeleteWorkerAttachment = (attachment) => {
+  const ownerUid = auth.currentUser?.uid;
+  return (
+    Boolean(
+      attachment?.storageType === "backend" && attachment.ownerUid === ownerUid,
+    ) ||
+    Boolean(
+      typeof attachment?.localId === "string" &&
+        attachment.localId.startsWith(`${ownerUid}:`),
+    )
+  );
+};
+
+useEffect(() => {
+  let cancelled = false;
+  const mediaAttachments = (selectedCompletedWork?.attachments || []).filter(
+    isWorkerMediaAttachment,
+  );
+  const objectUrls = [];
+
+  if (!selectedCompletedWork || mediaAttachments.length === 0) {
+    setLoadedWorkMedia([]);
+    return undefined;
+  }
+
+  setLoadedWorkMedia([]);
+  const loadMedia = async () => {
+    const media = await Promise.all(
+      mediaAttachments.map(async (attachment) => {
+        try {
+          const context = getWorkerAttachmentContext(selectedCompletedWork);
+          const objectUrl = await getCompletedWorkAttachmentUrl(
+            attachment,
+            context.ownerUid,
+            context,
+          );
+          objectUrls.push(objectUrl);
+          return { attachment, objectUrl };
+        } catch (error) {
+          console.error("Could not load worker image or video attachment:", error);
+          return { attachment, error: true };
+        }
+      }),
+    );
+
+    if (cancelled) {
+      objectUrls.forEach((url) => {
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      });
+      return;
+    }
+    setLoadedWorkMedia(media);
+  };
+  loadMedia();
+
+  return () => {
+    cancelled = true;
+    objectUrls.forEach((url) => {
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+    });
+  };
+}, [selectedCompletedWork, getWorkerAttachmentContext, isWorkerMediaAttachment]);
 
 const closeWorkerCompletedWork = () => {
   if (isAttachmentBusy) return;
@@ -191,16 +273,19 @@ const closeWorkerCompletedWork = () => {
   setAttachmentDeleteConfirmation(null);
 };
 
-const openWorkerAttachment = async (attachment) => {
+const openWorkerAttachment = async (attachment, openImageLightbox = false) => {
   const context = getWorkerAttachmentContext();
   try {
     const objectUrl = await getCompletedWorkAttachmentUrl(attachment, context.ownerUid, context);
-    setIsAttachmentImageLightboxOpen(false);
+    const attachmentType = getWorkerAttachmentType(attachment);
+    setIsAttachmentImageLightboxOpen(
+      openImageLightbox && attachmentType.startsWith("image/"),
+    );
     setSelectedAttachmentPreview({
       attachment: {
         ...((typeof attachment === "object" && attachment) || {}),
         name: getWorkerAttachmentName(attachment),
-        type: getWorkerAttachmentType(attachment),
+        type: attachmentType,
       },
       objectUrl,
     });
@@ -577,6 +662,12 @@ const handleOpenDetail = (appearance = null) => {
   if (computedPaidTotals.dollar > 0) paidParts.push(`${computedPaidTotals.dollar.toLocaleString()} $`);
   if (computedPaidTotals.sum > 0) paidParts.push(`${computedPaidTotals.sum.toLocaleString()} ${t("som")}`);
   const paidAmountDisplay = paidParts.join(" / ");
+  const selectedWorkMediaAttachments = (selectedCompletedWork?.attachments || []).filter(
+    isWorkerMediaAttachment,
+  );
+  const selectedWorkDocumentAttachments = (selectedCompletedWork?.attachments || []).filter(
+    (attachment) => !isWorkerMediaAttachment(attachment),
+  );
 
   return (
     <div className="Hisobot WorkerDashboard">
@@ -1432,85 +1523,130 @@ const handleOpenDetail = (appearance = null) => {
                 <div className="completed-work-attachment-section">
                   <h3>{t("completed_work_attachment_existing")}</h3>
                   {selectedCompletedWork.attachments.length ? (
-                    <div className="completed-work-attachment-chips">
-                      {selectedCompletedWork.attachments.map((attachment, index) => {
-                        const ownerUid = auth.currentUser?.uid;
-                        const name = getWorkerAttachmentName(attachment);
-                        const canOpen =
-                          Boolean(attachment?.storageType === "backend" && attachment.id) ||
-                          Boolean(
-                            typeof attachment?.url === "string" &&
-                              /^https?:\/\//i.test(attachment.url),
-                          ) ||
-                          Boolean(
-                            typeof attachment === "string" &&
-                              /^https?:\/\//i.test(attachment),
-                          ) ||
-                          Boolean(
-                            typeof attachment?.localId === "string" &&
-                              attachment.localId.startsWith(`${ownerUid}:`),
-                          );
-                        const canDelete =
-                          Boolean(
-                            attachment?.storageType === "backend" &&
-                              attachment.ownerUid === ownerUid,
-                          ) ||
-                          Boolean(
-                            typeof attachment?.localId === "string" &&
-                              attachment.localId.startsWith(`${ownerUid}:`),
-                          );
-                        const attachmentKey =
-                          attachment?.localId || attachment?.id || `${name}-${index}`;
-                        const icon = getWorkerAttachmentType(attachment).startsWith("image/")
-                          ? "🖼️"
-                          : getWorkerAttachmentType(attachment).startsWith("video/")
-                            ? "🎬"
-                            : "📄";
-                        const content = (
-                          <>
-                            <span aria-hidden="true">{icon}</span>
-                            <span className="completed-work-attachment-name">{name}</span>
-                          </>
-                        );
+                    <>
+                      {selectedWorkMediaAttachments.length > 0 && (
+                        <div className="worker-completed-work-media-grid">
+                          {selectedWorkMediaAttachments.map((attachment, index) => {
+                            const name = getWorkerAttachmentName(attachment);
+                            const type = getWorkerAttachmentType(attachment);
+                            const media = loadedWorkMedia.find(
+                              (item) => item.attachment === attachment,
+                            );
+                            const key =
+                              attachment?.id ||
+                              attachment?.localId ||
+                              (typeof attachment === "string"
+                                ? attachment
+                                : `${name}-${index}`);
+                            return (
+                              <article className="worker-completed-work-media-card" key={key}>
+                                <div className="worker-completed-work-media-frame">
+                                  {!media ? (
+                                    <div className="worker-completed-work-media-loading" />
+                                  ) : media.error ? (
+                                    <p className="worker-completed-work-media-error">
+                                      {t("completed_work_attachment_backend_failed")}
+                                    </p>
+                                  ) : type.startsWith("image/") ? (
+                                    <button
+                                      type="button"
+                                      className="worker-completed-work-media-open"
+                                      onClick={() => openWorkerAttachment(attachment, true)}
+                                      aria-label={name}
+                                      title={name}
+                                    >
+                                      <img src={media.objectUrl} alt={name} />
+                                    </button>
+                                  ) : (
+                                    <video
+                                      src={media.objectUrl}
+                                      controls
+                                      preload="metadata"
+                                      aria-label={name}
+                                    />
+                                  )}
+                                </div>
+                                <div className="worker-completed-work-media-caption">
+                                  <span title={name}>{name}</span>
+                                  {canDeleteWorkerAttachment(attachment) && (
+                                    <button
+                                      type="button"
+                                      className="completed-work-attachment-chip-delete"
+                                      disabled={isAttachmentBusy}
+                                      onClick={() =>
+                                        setAttachmentDeleteConfirmation(attachment)
+                                      }
+                                      title={t("completed_work_attachment_delete")}
+                                      aria-label={`${t("completed_work_attachment_delete")} ${name}`}
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
 
-                        return canOpen ? (
-                          <div
-                            className="completed-work-attachment-chip-row"
-                            key={attachmentKey}
-                          >
-                            <button
-                              type="button"
-                              className="completed-work-attachment-chip"
-                              disabled={isAttachmentBusy}
-                              onClick={() => openWorkerAttachment(attachment)}
-                              title={name}
-                            >
-                              {content}
-                            </button>
-                            {canDelete && (
-                              <button
-                                type="button"
-                                className="completed-work-attachment-chip-delete"
-                                disabled={isAttachmentBusy}
-                                onClick={() => setAttachmentDeleteConfirmation(attachment)}
-                                title={t("completed_work_attachment_delete")}
-                                aria-label={`${t("completed_work_attachment_delete")} ${name}`}
+                      {selectedWorkDocumentAttachments.length > 0 && (
+                        <div className="completed-work-attachment-chips">
+                          {selectedWorkDocumentAttachments.map((attachment, index) => {
+                            const name = getWorkerAttachmentName(attachment);
+                            const icon = "📄";
+                            const content = (
+                              <>
+                                <span aria-hidden="true">{icon}</span>
+                                <span className="completed-work-attachment-name">{name}</span>
+                              </>
+                            );
+                            const attachmentKey =
+                              attachment?.localId ||
+                              attachment?.id ||
+                              `${name}-${index}`;
+
+                            return canOpenWorkerAttachment(attachment) ? (
+                              <div
+                                className="completed-work-attachment-chip-row"
+                                key={attachmentKey}
                               >
-                                ×
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <span
-                            className="completed-work-attachment-chip unavailable"
-                            key={attachmentKey}
-                            title={t("completed_work_attachment_local_only")}
-                          >
-                            {content}
-                          </span>
-                        );
-                      })}
-                    </div>
+                                <button
+                                  type="button"
+                                  className="completed-work-attachment-chip"
+                                  disabled={isAttachmentBusy}
+                                  onClick={() => openWorkerAttachment(attachment)}
+                                  title={name}
+                                >
+                                  {content}
+                                </button>
+                                {canDeleteWorkerAttachment(attachment) && (
+                                  <button
+                                    type="button"
+                                    className="completed-work-attachment-chip-delete"
+                                    disabled={isAttachmentBusy}
+                                    onClick={() =>
+                                      setAttachmentDeleteConfirmation(attachment)
+                                    }
+                                    title={t("completed_work_attachment_delete")}
+                                    aria-label={`${t("completed_work_attachment_delete")} ${name}`}
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span
+                                className="completed-work-attachment-chip unavailable"
+                                key={attachmentKey}
+                                title={t("completed_work_attachment_local_only")}
+                              >
+                                {content}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <p className="completed-work-attachment-empty">
                       {t("completed_work_attachment_empty")}
