@@ -130,6 +130,8 @@ function Hisobot() {
   const [balanceMode, setBalanceMode] = useState("add");
   const [contractNameInput, setContractNameInput] = useState("");
   const [editingContractId, setEditingContractId] = useState(null);
+  const [editingContractObjectId, setEditingContractObjectId] = useState(null);
+  const [pendingContractAction, setPendingContractAction] = useState(null);
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState("");
@@ -182,6 +184,10 @@ function Hisobot() {
 
   // Undo Functionality State
   const [undoState, setUndoState] = useState(null);
+  const [undoHistory, setUndoHistory] = useState([]);
+  const undoHistoryRef = useRef([]);
+  const [selectedUndoHistoryId, setSelectedUndoHistoryId] = useState(null);
+  const [isUndoHistoryModalOpen, setIsUndoHistoryModalOpen] = useState(false);
   const [showUndoConfirm, setShowUndoConfirm] = useState(false);
   const [showPerformUndoConfirm, setShowPerformUndoConfirm] = useState(false);
 
@@ -314,14 +320,31 @@ function Hisobot() {
     },
   );
 
+  const scopedContractTotals = computeContractTotals(
+    workerObjects.flatMap((object) =>
+      Array.isArray(object.contracts) ? object.contracts : [],
+    ),
+  );
+  const hasScopedContracts = workerObjects.some(
+    (object) => Array.isArray(object.contracts) && object.contracts.length > 0,
+  );
+  const hasDuplicateLegacyContractAmount =
+    (!Array.isArray(contracts) || contracts.length === 0) &&
+    hasScopedContracts &&
+    Math.abs((parseFloat(contractAmount?.sum) || 0) - scopedContractTotals.sum) < 0.01 &&
+    Math.abs((parseFloat(contractAmount?.dollar) || 0) - scopedContractTotals.dollar) < 0.01;
+  const rootContractAmount = hasDuplicateLegacyContractAmount
+    ? { sum: 0, dollar: 0 }
+    : contractAmount;
+
   const aggregatedContractAmount = workerObjects.reduce(
     (acc, obj) => ({
       sum: acc.sum + (parseFloat(obj.contractAmount?.sum) || 0),
       dollar: acc.dollar + (parseFloat(obj.contractAmount?.dollar) || 0),
     }),
     {
-      sum: parseFloat(contractAmount?.sum) || 0,
-      dollar: parseFloat(contractAmount?.dollar) || 0,
+      sum: parseFloat(rootContractAmount?.sum) || 0,
+      dollar: parseFloat(rootContractAmount?.dollar) || 0,
     },
   );
 
@@ -372,13 +395,20 @@ function Hisobot() {
     return legacy;
   };
   const activeContracts = activeWorkerObject
-    ? getEffectiveContractsList(activeWorkerObject.contracts, activeWorkerObject.contractAmount)
+    ? getEffectiveContractsList(activeWorkerObject.contracts, activeWorkerObject.contractAmount).map((contract) => ({
+        ...contract,
+        objectId: activeWorkerObjectId,
+      }))
     : [
-        ...getEffectiveContractsList(contracts, contractAmount),
+        ...getEffectiveContractsList(contracts, rootContractAmount).map((contract) => ({
+          ...contract,
+          objectId: null,
+        })),
         ...workerObjects.flatMap((obj) =>
           getEffectiveContractsList(obj.contracts, obj.contractAmount).map((c) => ({
             ...c,
             objectName: obj.name,
+            objectId: obj.id,
           })),
         ),
       ];
@@ -412,21 +442,27 @@ function Hisobot() {
     updateScopedBalanceState("initialBalance", setInitialBalance, update, { sum: 0, dollar: 0 });
   const updateScopedContractAmount = (update) =>
     updateScopedBalanceState("contractAmount", setContractAmount, update, { sum: 0, dollar: 0 });
-  const updateScopedContracts = (nextContracts) => {
+  const updateContractsForObject = (objectId, nextContracts) => {
     const cleanContracts = (Array.isArray(nextContracts) ? nextContracts : []).map((c) => {
       const copy = { ...c };
       delete copy.isLegacy;
+      delete copy.objectId;
+      delete copy.objectName;
       return copy;
     });
     const nextTotals = computeContractTotals(cleanContracts);
-    if (activeWorkerObjectId === null) {
+    if (objectId === null) {
       setContracts(cleanContracts);
       setContractAmount(nextTotals);
       return;
     }
+    if (hasDuplicateLegacyContractAmount) {
+      setContracts([]);
+      setContractAmount({ sum: 0, dollar: 0 });
+    }
     setWorkerObjects((objects) =>
       objects.map((object) =>
-        object.id === activeWorkerObjectId
+        String(object.id) === String(objectId)
           ? {
               ...object,
               contracts: cleanContracts,
@@ -1330,6 +1366,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setBalanceMode("add");
     setContractNameInput("");
     setEditingContractId(null);
+    setEditingContractObjectId(null);
   };
 
   const finalizePendingWorkerDelete = (pending) => {
@@ -1341,62 +1378,102 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     });
   };
 
-  const saveForUndo = (extra = {}) => {
-    if (undoState?.pendingPermanentWorkerDelete) {
-      finalizePendingWorkerDelete(undoState.pendingPermanentWorkerDelete);
-    }
-    setUndoState({
+  const setUndoEntries = (entries) => {
+    undoHistoryRef.current = entries;
+    setUndoHistory(entries);
+  };
+
+  const saveForUndo = (extra = {}, label = t("undo_change_label") || "Change") => {
+    const snapshot = {
       workers: JSON.parse(JSON.stringify(currentWorkers)),
       allWorkers: JSON.parse(JSON.stringify(workers)),
       allWorkerObjects: JSON.parse(JSON.stringify(workerObjects)),
       workerObjectId: activeWorkerObjectId,
-      totalBalance: { ...activeTotalBalance },
-      initialBalance: { ...activeInitialBalance },
-      contractAmount: { ...activeContractAmount },
+      totalBalance: { ...(activeWorkerObjectId === null ? totalBalance : activeTotalBalance) },
+      initialBalance: { ...(activeWorkerObjectId === null ? initialBalance : activeInitialBalance) },
+      contractAmount: { ...(activeWorkerObjectId === null ? contractAmount : activeContractAmount) },
       contracts: JSON.parse(
         JSON.stringify(activeWorkerObject ? (activeWorkerObject.contracts || []) : contracts),
       ),
-      balanceTransactions: JSON.parse(JSON.stringify(activeBalanceTransactions)),
-      deletedBalanceTransactions: JSON.parse(JSON.stringify(activeDeletedBalanceTransactions)),
+      balanceTransactions: JSON.parse(JSON.stringify(
+        activeWorkerObjectId === null ? balanceTransactions : activeBalanceTransactions,
+      )),
+      deletedBalanceTransactions: JSON.parse(JSON.stringify(
+        activeWorkerObjectId === null ? deletedBalanceTransactions : activeDeletedBalanceTransactions,
+      )),
       ...extra,
-    });
+    };
+    const entry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      label,
+      scopeName: activeWorkerObject?.name || t("undo_scope_all") || "All workers",
+      createdAt: new Date().toISOString(),
+      snapshot,
+    };
+    const nextEntries = [...undoHistoryRef.current, entry];
+    while (nextEntries.length > 30) {
+      const [expiredEntry] = nextEntries.splice(0, 1);
+      if (expiredEntry.snapshot.pendingPermanentWorkerDelete) {
+        finalizePendingWorkerDelete(expiredEntry.snapshot.pendingPermanentWorkerDelete);
+      }
+    }
+    setUndoEntries(nextEntries);
+    setUndoState(snapshot);
+    setSelectedUndoHistoryId(entry.id);
   };
 
   const handleUndoClick = () => {
+    const latestEntry = undoHistoryRef.current[undoHistoryRef.current.length - 1];
+    if (!latestEntry) return;
+    setSelectedUndoHistoryId(latestEntry.id);
+    setIsFilterModalOpen(false);
+    setIsUndoHistoryModalOpen(true);
+  };
+
+  const requestPerformUndo = () => {
+    if (!undoHistoryRef.current.some((entry) => entry.id === selectedUndoHistoryId)) return;
+    setIsUndoHistoryModalOpen(false);
     setShowPerformUndoConfirm(true);
   };
 
   const confirmPerformUndo = () => {
-    if (!undoState) return;
-    if (undoState.workerObjectId === null) {
-      setWorkers(undoState.workers);
-      if (undoState.allWorkerObjects) setWorkerObjects(undoState.allWorkerObjects);
-      setTotalBalance(undoState.totalBalance);
-      setInitialBalance(undoState.initialBalance);
-      if (undoState.contractAmount) setContractAmount(undoState.contractAmount);
-      if (undoState.contracts) setContracts(undoState.contracts);
-      setBalanceTransactions(undoState.balanceTransactions || []);
-      setDeletedBalanceTransactions(undoState.deletedBalanceTransactions || []);
+    const entries = undoHistoryRef.current;
+    const selectedIndex = entries.findIndex((entry) => entry.id === selectedUndoHistoryId);
+    if (selectedIndex < 0) return;
+    const snapshot = entries[selectedIndex].snapshot;
+    if (snapshot.workerObjectId === null) {
+      setWorkers(snapshot.workers);
+      if (snapshot.allWorkerObjects) setWorkerObjects(snapshot.allWorkerObjects);
+      setTotalBalance(snapshot.totalBalance);
+      setInitialBalance(snapshot.initialBalance);
+      if (snapshot.contractAmount) setContractAmount(snapshot.contractAmount);
+      if (snapshot.contracts) setContracts(snapshot.contracts);
+      setBalanceTransactions(snapshot.balanceTransactions || []);
+      setDeletedBalanceTransactions(snapshot.deletedBalanceTransactions || []);
     } else {
-      if (undoState.allWorkers) setWorkers(undoState.allWorkers);
+      if (snapshot.allWorkers) setWorkers(snapshot.allWorkers);
       setWorkerObjects((currentObjects) =>
         currentObjects.map((object) =>
-          object.id === undoState.workerObjectId
+          object.id === snapshot.workerObjectId
             ? {
                 ...object,
-                workers: undoState.workers,
-                totalBalance: undoState.totalBalance,
-                initialBalance: undoState.initialBalance,
-                contractAmount: undoState.contractAmount || { sum: 0, dollar: 0 },
-                contracts: undoState.contracts || [],
-                balanceTransactions: undoState.balanceTransactions || [],
-                deletedBalanceTransactions: undoState.deletedBalanceTransactions || [],
+                workers: snapshot.workers,
+                totalBalance: snapshot.totalBalance,
+                initialBalance: snapshot.initialBalance,
+                contractAmount: snapshot.contractAmount || { sum: 0, dollar: 0 },
+                contracts: snapshot.contracts || [],
+                balanceTransactions: snapshot.balanceTransactions || [],
+                deletedBalanceTransactions: snapshot.deletedBalanceTransactions || [],
               }
             : object,
         ),
       );
     }
-    setUndoState(null);
+    const remainingEntries = entries.slice(0, selectedIndex);
+    setUndoEntries(remainingEntries);
+    setUndoState(remainingEntries.length ? remainingEntries[remainingEntries.length - 1].snapshot : null);
+    setSelectedUndoHistoryId(remainingEntries.length ? remainingEntries[remainingEntries.length - 1].id : null);
+    setIsUndoHistoryModalOpen(false);
     setShowPerformUndoConfirm(false);
   };
 
@@ -1405,10 +1482,14 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   };
 
   const confirmDismissUndo = () => {
-    if (undoState?.pendingPermanentWorkerDelete) {
-      finalizePendingWorkerDelete(undoState.pendingPermanentWorkerDelete);
-    }
+    undoHistoryRef.current.forEach((entry) => {
+      if (entry.snapshot.pendingPermanentWorkerDelete) {
+        finalizePendingWorkerDelete(entry.snapshot.pendingPermanentWorkerDelete);
+      }
+    });
+    setUndoEntries([]);
     setUndoState(null);
+    setSelectedUndoHistoryId(null);
     setShowUndoConfirm(false);
   };
 
@@ -1744,7 +1825,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     }
 
     if (editMode) {
-      saveForUndo();
+      saveForUndo({}, `${t("ishchini_tahrirlash") || "Edit worker"}: ${currentWorker?.workerName || workerName}`);
       if (activeWorkerObjectId !== null && currentWorker && !currentWorker.isPaid) {
         const oldGiven = parseFloat(currentWorker.givenThisMonthAmount) || 0;
         const oldCurr = currentWorker.currencyToReceive || "dollar";
@@ -1821,7 +1902,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         }
       }
     } else {
-      saveForUndo();
+      saveForUndo({}, `${t("ishchi_qoshish") || "Add worker"}: ${workerName}`);
       if (activeWorkerObjectId !== null && givenNum > 0) {
         updateScopedTotalBalance((prev) => ({
           ...prev,
@@ -1874,7 +1955,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
   const confirmNewProject = () => {
     const id = newProjectConfirmId;
-    saveForUndo();
+    saveForUndo({}, t("yangi_loyiha") || "Start new project");
     updateCurrentWorkers(currentWorkers.map(w => {
       if (w.id !== id) return w;
 
@@ -2068,11 +2149,11 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   workerId: deleteWorkerId,
                   workerCode: worker?.workerCode,
                 },
-              });
+              }, `${t("o'chirish")}: ${worker?.workerName || ""}`);
               setWorkers(nextWorkers);
               setWorkerObjects(nextWorkerObjects);
             } else {
-              saveForUndo();
+              saveForUndo({}, `${t("o'chirish")}: ${worker?.workerName || ""}`);
               setWorkerObjects(nextWorkerObjects);
               setWorkers((prev) =>
                 prev.filter(
@@ -2093,7 +2174,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
   const confirmDeleteHistory = () => {
     if (deleteHistoryData) {
-      saveForUndo();
+      saveForUndo({}, t("o'chirish") || "Delete history");
       const { workerId, index, objectId } = deleteHistoryData;
 
       if (objectId) {
@@ -2141,7 +2222,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
   const handleEditHistorySave = () => {
     if (editingHistoryData) {
-      saveForUndo();
+      saveForUndo({}, t("tahrirlash") || "Edit history");
       updateCurrentWorkers(
         currentWorkers.map((w) => {
           if (w.id === editingHistoryData.workerId) {
@@ -2242,7 +2323,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     const targetItem = historyList[historyIndex];
     if (!targetItem || targetItem.type !== "monthly_salary") return;
 
-    saveForUndo();
+    saveForUndo({}, t("undo_salary_toggle") || "Update payment status");
     const newIsPaid = !targetItem.isPaid;
     const amt = parseAmount(targetItem.amount);
     const cur = targetItem.currency || "dollar";
@@ -2278,7 +2359,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   };
 
   const handleNextMonth = (id) => {
-    saveForUndo(); // Save state before archiving
+    saveForUndo({}, t("undo_archive_worker") || "Move worker to next month");
     const todayStr = new Date().toISOString().split("T")[0];
     const objectName = workerObjects.find((object) => object.id === activeWorkerObjectId)?.name || "";
 
@@ -2374,7 +2455,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   const handleAddBalans = () => {
     const addAmount = parseFloat(balanceAmount || 0);
     if (!Number.isFinite(addAmount) || addAmount <= 0) return;
-    saveForUndo();
+    saveForUndo({}, `${t("balans")}: ${t("qoshiladigan_miqdor") || "Add"}`);
 
     updateScopedBalanceTransactions((prev) => [{
       id: Date.now(),
@@ -2400,7 +2481,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   const handleSubtractBalans = () => {
     const subtractAmount = parseFloat(balanceAmount || 0);
     if (!Number.isFinite(subtractAmount) || subtractAmount <= 0) return;
-    saveForUndo();
+    saveForUndo({}, `${t("balans")}: ${t("ayiriladigan_miqdor") || "Subtract"}`);
 
     updateScopedBalanceTransactions((prev) => [{
       id: Date.now(),
@@ -2429,7 +2510,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     const newAmount = parseFloat(editingBalanceTransaction.amount);
     if (!oldTransaction || !Number.isFinite(newAmount) || newAmount <= 0) return;
 
-    saveForUndo();
+    saveForUndo({}, t("undo_balance_transaction_edit") || "Edit balance transaction");
     adjustBalanceForTransaction(oldTransaction, -1);
     const revisedTransaction = {
       ...oldTransaction,
@@ -2448,7 +2529,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   const moveBalanceTransactionToTrash = (id) => {
     const transaction = activeBalanceTransactions.find((item) => item.id === id);
     if (!transaction) return;
-    saveForUndo();
+    saveForUndo({}, t("undo_balance_transaction_delete") || "Delete balance transaction");
     adjustBalanceForTransaction(transaction, -1);
     updateScopedBalanceTransactions((prev) => prev.filter((item) => item.id !== id));
     updateScopedDeletedBalanceTransactions((prev) => [{ ...transaction, deletedAt: new Date().toISOString() }, ...prev]);
@@ -2457,7 +2538,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
   const restoreBalanceTransaction = (id) => {
     const transaction = activeDeletedBalanceTransactions.find((item) => item.id === id);
     if (!transaction) return;
-    saveForUndo();
+    saveForUndo({}, t("undo_balance_transaction_restore") || "Restore balance transaction");
     adjustBalanceForTransaction(transaction, 1);
     const restoredTransaction = { ...transaction };
     delete restoredTransaction.deletedAt;
@@ -2482,17 +2563,21 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setPendingBalanceAction(null);
   };
 
-  const handleAddOrUpdateContract = (shouldClose = false) => {
+  const performAddOrUpdateContract = (shouldClose = false, targetObjectId = activeWorkerObjectId) => {
     const newAmount = parseFloat(balanceAmount || 0);
     if (balanceAmount.trim() === "" || !Number.isFinite(newAmount) || newAmount < 0) return;
-    saveForUndo();
+    saveForUndo({}, t("contract_action_label") || "Contract change");
 
     const targetCurrency = balanceCurrency === "all" ? "dollar" : balanceCurrency;
-    const baseContracts = activeContracts.filter((c) => !c.objectName || activeWorkerObjectId !== null);
+    const baseContracts = activeContracts.filter((contract) =>
+      targetObjectId === null
+        ? contract.objectId == null
+        : String(contract.objectId) === String(targetObjectId),
+    );
     const trimmedName = contractNameInput.trim();
 
     let nextContracts;
-    if (editingContractId) {
+    if (editingContractId !== null) {
       nextContracts = baseContracts.map((c) =>
         String(c.id) === String(editingContractId)
           ? {
@@ -2518,10 +2603,11 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       ];
     }
 
-    updateScopedContracts(nextContracts);
+    updateContractsForObject(targetObjectId, nextContracts);
     setContractNameInput("");
     setBalanceAmount("");
     setEditingContractId(null);
+    setEditingContractObjectId(null);
     if (shouldClose) {
       handleBalansModalClose();
     }
@@ -2529,35 +2615,78 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
   const handleEditContractClick = (contract) => {
     setEditingContractId(contract.id);
+    setEditingContractObjectId(
+      contract.objectId !== undefined ? contract.objectId : activeWorkerObjectId,
+    );
     setContractNameInput(contract.name || "");
     setBalanceAmount(String(contract.amount ?? ""));
     setBalanceCurrency(contract.currency || "dollar");
   };
 
-  const handleDeleteContract = (contractId) => {
-    saveForUndo();
-    const baseContracts = activeContracts.filter((c) => !c.objectName || activeWorkerObjectId !== null);
-    const nextContracts = baseContracts.filter((c) => String(c.id) !== String(contractId));
-    updateScopedContracts(nextContracts);
-    if (String(editingContractId) === String(contractId)) {
+  const requestContractSave = (shouldClose = false) => {
+    const newAmount = parseFloat(balanceAmount || 0);
+    if (balanceAmount.trim() === "" || !Number.isFinite(newAmount) || newAmount < 0) return;
+    setPendingContractAction({
+      type: "save",
+      shouldClose,
+      objectId: editingContractId !== null ? editingContractObjectId : activeWorkerObjectId,
+    });
+  };
+
+  const handleDeleteContract = (contract) => {
+    setPendingContractAction({
+      type: "delete",
+      contractId: contract.id,
+      contractName: contract.name,
+      objectId: contract.objectId !== undefined ? contract.objectId : activeWorkerObjectId,
+    });
+  };
+
+  const confirmContractAction = () => {
+    if (!pendingContractAction) return;
+    const action = pendingContractAction;
+    setPendingContractAction(null);
+    if (action.type === "save") {
+      performAddOrUpdateContract(action.shouldClose, action.objectId);
+      return;
+    }
+
+    saveForUndo(
+      {},
+      `${t("contract_delete_label") || "Contract deletion"}: ${action.contractName || ""}`,
+    );
+    const baseContracts = activeContracts.filter((contract) =>
+      action.objectId === null
+        ? contract.objectId == null
+        : String(contract.objectId) === String(action.objectId),
+    );
+    const nextContracts = baseContracts.filter(
+      (contract) => String(contract.id) !== String(action.contractId),
+    );
+    updateContractsForObject(action.objectId, nextContracts);
+    if (
+      String(editingContractId) === String(action.contractId) &&
+      String(editingContractObjectId) === String(action.objectId)
+    ) {
       setEditingContractId(null);
+      setEditingContractObjectId(null);
       setContractNameInput("");
       setBalanceAmount("");
     }
   };
 
   const handleSaveContract = () => {
-    if (balanceAmount.trim() === "" && !editingContractId) {
+    if (balanceAmount.trim() === "" && editingContractId === null) {
       handleBalansModalClose();
       return;
     }
-    handleAddOrUpdateContract(true);
+    requestContractSave(true);
   };
 
   const handleUpdateBalans = () => {
     const newAmount = parseFloat(balanceAmount || 0);
     if (!Number.isFinite(newAmount) || newAmount < 0) return;
-    saveForUndo(); // Save state before balance reset
+    saveForUndo({}, t("undo_balance_reset") || "Reset balance");
 
     const nowIso = new Date().toISOString();
     updateScopedBalanceTransactions((prev) => [
@@ -3371,12 +3500,12 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         <div className="HisobotRight">
           <div className="rightTop">
             {(!isAssistant || assistantSections.includes("workers")) && (
-            <h3 className="addH3" onClick={handleAddWorkerClick}>
+            <h3 className="addH3 toolbar-action" onClick={handleAddWorkerClick}>
               + {t("qo'shish")}
             </h3>
             )}
             {!isAssistant && activeWorkerObjectId !== null && (
-            <h3 className="addH3" onClick={handleBalansClick}>
+            <h3 className="addH3 toolbar-action" onClick={handleBalansClick}>
               + {t("balans")}
             </h3>
             )}
@@ -3410,7 +3539,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
             </div> */}
 
             {undoState && (
-              <div className="undo-group">
+              <div className="undo-group desktop-undo-group">
                 <button
                   className="undo-btn icon-only"
                   onClick={handleUndoClick}
@@ -3421,7 +3550,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 <button
                   className="undo-close-btn"
                   onClick={handleDismissUndoClick}
-                  title="O'chirish"
+                  title={t("clear_undo_title")}
                 >
                   ✕
                 </button>
@@ -4584,7 +4713,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       className="btn contract"
                       style={{ flex: 1, padding: "10px 14px", borderRadius: "10px", cursor: "pointer", fontWeight: 600 }}
                       disabled={balanceAmount.trim() === "" || isNaN(parseFloat(balanceAmount)) || parseFloat(balanceAmount) < 0}
-                      onClick={() => handleAddOrUpdateContract(false)}
+                      onClick={() => requestContractSave(false)}
                     >
                       {editingContractId
                         ? (t("saqlash_btn") || "Saqlash")
@@ -4597,6 +4726,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                         style={{ padding: "10px 14px", borderRadius: "10px", cursor: "pointer" }}
                         onClick={() => {
                           setEditingContractId(null);
+                          setEditingContractObjectId(null);
                           setContractNameInput("");
                           setBalanceAmount("");
                         }}
@@ -4651,7 +4781,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                             <button
                               type="button"
                               title={t("o'chirish")}
-                              onClick={() => handleDeleteContract(contract.id)}
+                              onClick={() => handleDeleteContract(contract)}
                             >
                               🗑️
                             </button>
@@ -4918,6 +5048,79 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         </div>
       )}
 
+      {isUndoHistoryModalOpen && (
+        <div className="modal-overlay" onClick={() => setIsUndoHistoryModalOpen(false)}>
+          <div className="modal-container undo-history-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2>{t("undo_history_title") || "Undo history"}</h2>
+                <p>{t("undo_history_description") || "Choose which saved state to restore."}</p>
+              </div>
+              <button className="close-btn" onClick={() => setIsUndoHistoryModalOpen(false)}>✕</button>
+            </div>
+            <div className="modal-body undo-history-list">
+              {[...undoHistory].reverse().map((entry) => (
+                <label
+                  className={`undo-history-entry ${selectedUndoHistoryId === entry.id ? "selected" : ""}`}
+                  key={entry.id}
+                >
+                  <input
+                    type="radio"
+                    name="undo-history-entry"
+                    checked={selectedUndoHistoryId === entry.id}
+                    onChange={() => setSelectedUndoHistoryId(entry.id)}
+                  />
+                  <span>
+                    <strong>{entry.label}</strong>
+                    <small>
+                      {entry.scopeName} · {new Date(entry.createdAt).toLocaleString()}
+                    </small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="modal-footer">
+              <button className="btn cancel" onClick={() => setIsUndoHistoryModalOpen(false)}>
+                {t("bekorqilish")}
+              </button>
+              <button
+                className="btn add"
+                onClick={requestPerformUndo}
+                disabled={!undoHistory.some((entry) => entry.id === selectedUndoHistoryId)}
+              >
+                {t("undo_restore_selected") || "Restore selected"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingContractAction && (
+        <div className="confirm-overlay" onClick={() => setPendingContractAction(null)}>
+          <div className="confirm-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="confirm-message">
+              {pendingContractAction.type === "delete"
+                ? (t("contract_delete_confirm") || "Delete this contract?")
+                : (t("contract_save_confirm") || "Save this contract?")}
+              {pendingContractAction.contractName && (
+                <>
+                  <br />
+                  <strong>{pendingContractAction.contractName}</strong>
+                </>
+              )}
+            </div>
+            <div className="confirm-buttons">
+              <button className="confirm-btn confirm-cancel" onClick={() => setPendingContractAction(null)}>
+                {t("bekorqilish")}
+              </button>
+              <button className="confirm-btn confirm-logout" onClick={confirmContractAction}>
+                {pendingContractAction.type === "delete" ? t("o'chirish") : t("saqlash_btn")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showPerformUndoConfirm && (
         <div
           className="confirm-overlay"
@@ -4925,7 +5128,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         >
           <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-message">
-              {t("Haqiqatan ham oxirgi harakatni bekor qilmoqchimisiz?")}
+              {t("undo_selected_confirm") || "Restore the selected saved state?"}
             </div>
             <div className="confirm-buttons">
               <button
@@ -4952,9 +5155,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         >
           <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-message">
-              {t(
-                "Ushbu amalni qaytarish imkoniyatini o'chirib tashlamoqchimisiz?",
-              )}
+              {t("clear_undo_confirm") || t("Ushbu amalni qaytarish imkoniyatini o'chirib tashlamoqchimisiz?")}
             </div>
             <div className="confirm-buttons">
               <button
@@ -5174,6 +5375,45 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       />
                       <span>UZS / USD</span>
                     </div>
+                  </div>
+                )}
+              </div>
+              <div className="filter-options mobile-filter-actions">
+                <label>{t("filter_actions") || "Actions"}</label>
+                {(!isAssistant || assistantSections.includes("workers")) && (
+                  <button
+                    className="filter-btn"
+                    onClick={() => {
+                      setIsFilterModalOpen(false);
+                      handleAddWorkerClick();
+                    }}
+                  >
+                    + {t("qo'shish")}
+                  </button>
+                )}
+                {!isAssistant && activeWorkerObjectId !== null && (
+                  <button
+                    className="filter-btn"
+                    onClick={() => {
+                      setIsFilterModalOpen(false);
+                      handleBalansClick();
+                    }}
+                  >
+                    + {t("balans")}
+                  </button>
+                )}
+                {!isAssistant && undoHistory.length > 0 && (
+                  <div className="undo-group mobile-undo-group">
+                    <button className="undo-btn" onClick={handleUndoClick}>
+                      ↩️ {t("undo_history_title") || t("undo_title")}
+                    </button>
+                    <button
+                      className="undo-close-btn"
+                      onClick={handleDismissUndoClick}
+                      title={t("clear_undo_title")}
+                    >
+                      ✕
+                    </button>
                   </div>
                 )}
               </div>
