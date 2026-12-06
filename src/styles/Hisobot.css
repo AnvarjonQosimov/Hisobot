@@ -3109,6 +3109,99 @@ button.completed-work-attachment-chip:hover {
     color: #f5f5ff;
 }
 
+.completed-work-attachment-confirm-overlay {
+    position: fixed;
+    z-index: 2147483647;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 18px;
+    background: rgba(5, 6, 18, 0.84);
+    backdrop-filter: blur(7px);
+}
+
+.completed-work-attachment-confirm-dialog {
+    width: min(100%, 420px);
+    padding: 26px;
+    border: 1px solid rgba(161, 161, 241, 0.22);
+    border-radius: 20px;
+    background: linear-gradient(150deg, #1d203b, #121426 76%);
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.6);
+    color: #f5f5ff;
+    text-align: center;
+}
+
+.completed-work-attachment-confirm-icon {
+    display: grid;
+    width: 48px;
+    height: 48px;
+    place-items: center;
+    margin: 0 auto 15px;
+    border: 1px solid rgba(248, 113, 113, 0.3);
+    border-radius: 16px;
+    background: rgba(127, 29, 29, 0.22);
+    color: #fca5a5;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+.completed-work-attachment-confirm-dialog h3 {
+    margin: 0;
+    color: #f8fafc;
+    font-size: 19px;
+}
+
+.completed-work-attachment-confirm-dialog p {
+    margin: 10px 0 0;
+    color: rgba(204, 194, 255, 0.78);
+    font-size: 14px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.completed-work-attachment-confirm-dialog .completed-work-attachment-confirm-filename {
+    margin-top: 8px;
+    color: #f5f5ff;
+    font-weight: 600;
+}
+
+.completed-work-attachment-confirm-actions {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 24px;
+}
+
+.completed-work-attachment-confirm-actions button {
+    min-width: 108px;
+    min-height: 42px;
+    padding: 9px 16px;
+    border: 1px solid rgba(161, 161, 241, 0.24);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #f5f5ff;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.completed-work-attachment-confirm-actions button:hover {
+    transform: translateY(-1px);
+    background: rgba(255, 255, 255, 0.11);
+}
+
+.completed-work-attachment-confirm-actions button.is-danger {
+    border-color: rgba(248, 113, 113, 0.4);
+    background: linear-gradient(135deg, #dc4d5a, #b93647);
+    color: #fff;
+}
+
+.completed-work-attachment-confirm-actions button.is-danger:hover {
+    border-color: rgba(252, 165, 165, 0.72);
+    background: linear-gradient(135deg, #ed5966, #c63c4d);
+}
+
 .completed-work-attachment-header {
     display: flex;
     align-items: flex-start;

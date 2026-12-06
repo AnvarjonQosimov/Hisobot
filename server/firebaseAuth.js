@@ -103,7 +103,10 @@ const verifyFirebaseIdToken = async (token, projectId) => {
     throw new AuthError("Firebase ID token is invalid or expired.");
   }
 
-  return { uid: claims.sub };
+  return {
+    uid: claims.sub,
+    email: typeof claims.email === "string" ? claims.email : "",
+  };
 };
 
 const resetCertificateCache = () => {

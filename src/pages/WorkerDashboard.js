@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import "../styles/WorkerDashboard.css";
+import "../styles/Hisobot.css";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { HiMenu, HiX } from "react-icons/hi";
@@ -10,6 +12,16 @@ import Loading from "../components/Loading";
 import { getWorkerDataId } from "../auth/firestoreOwnership";
 import AttendanceCamera from "../components/AttendanceCamera";
 import { getAttendanceDateParts, getAttendanceDay, getAttendanceRecordId } from "../utils/attendance";
+import {
+  deleteCompletedWorkAttachment,
+  getCompletedWorkAttachmentUrl,
+  getCompletedWorkEntryId,
+  isAttachmentApiConfigured,
+  listCompletedWorkAttachments,
+  MAX_COMPLETED_WORK_ATTACHMENT_BYTES,
+  MAX_COMPLETED_WORK_ATTACHMENTS,
+  uploadCompletedWorkAttachment,
+} from "../utils/completedWorkAttachments";
 import "../styles/Davomat.css";
 
 const getStoredWorkerId = () => {
@@ -59,6 +71,227 @@ const [dollarRate, setDollarRate] = useState(() => {
   return savedRate > 0 ? String(savedRate) : "12000";
 });
 const [isCurrencyModalOpen, setIsCurrencyModalOpen] = useState(false);
+const [selectedCompletedWork, setSelectedCompletedWork] = useState(null);
+const [completedWorkAttachmentMode, setCompletedWorkAttachmentMode] = useState("view");
+const [selectedAttachmentPreview, setSelectedAttachmentPreview] = useState(null);
+const [isAttachmentImageLightboxOpen, setIsAttachmentImageLightboxOpen] = useState(false);
+const [selectedAttachmentFiles, setSelectedAttachmentFiles] = useState([]);
+const [attachmentError, setAttachmentError] = useState("");
+const [attachmentProgress, setAttachmentProgress] = useState(0);
+const [isAttachmentBusy, setIsAttachmentBusy] = useState(false);
+const [attachmentDeleteConfirmation, setAttachmentDeleteConfirmation] = useState(null);
+
+useEffect(() => {
+  const objectUrl = selectedAttachmentPreview?.objectUrl;
+  return () => {
+    if (objectUrl?.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
+  };
+}, [selectedAttachmentPreview]);
+
+useEffect(() => {
+  if (!attachmentDeleteConfirmation && !isAttachmentImageLightboxOpen) return undefined;
+  const handleKeyDown = (event) => {
+    if (event.key !== "Escape") return;
+    if (attachmentDeleteConfirmation) setAttachmentDeleteConfirmation(null);
+    else setIsAttachmentImageLightboxOpen(false);
+  };
+  window.addEventListener("keydown", handleKeyDown);
+  return () => window.removeEventListener("keydown", handleKeyDown);
+}, [attachmentDeleteConfirmation, isAttachmentImageLightboxOpen]);
+
+const getWorkerAttachmentContext = (work = selectedCompletedWork) => ({
+  ownerUid: auth.currentUser?.uid,
+  workerId: String(getStoredWorkerId()),
+  entryId: work?.id,
+  bossEmail: localStorage.getItem("bossEmail")?.toLowerCase() || "",
+});
+
+const openWorkerCompletedWork = (item, mode = "view") => {
+  const context = getWorkerAttachmentContext();
+  const entryId = getCompletedWorkEntryId(context.workerId, item);
+  const work = {
+    ...item,
+    id: entryId,
+    attachments: Array.isArray(item.attachments) ? item.attachments : [],
+  };
+  setSelectedCompletedWork(work);
+  setCompletedWorkAttachmentMode(mode);
+  setSelectedAttachmentPreview(null);
+  setIsAttachmentImageLightboxOpen(false);
+  setSelectedAttachmentFiles([]);
+  setAttachmentError("");
+  setAttachmentProgress(0);
+  setAttachmentDeleteConfirmation(null);
+
+  if (!context.ownerUid || !isAttachmentApiConfigured()) return;
+  listCompletedWorkAttachments({ ...context, entryId })
+    .then((serverAttachments) => {
+      setSelectedCompletedWork((currentWork) => {
+        if (!currentWork || currentWork.id !== entryId) return currentWork;
+        const attachmentsById = new Map(
+          currentWork.attachments
+            .filter((attachment) => attachment?.id)
+            .map((attachment) => [attachment.id, attachment]),
+        );
+        serverAttachments.forEach((attachment) => {
+          attachmentsById.set(attachment.id, attachment);
+        });
+        const attachmentsWithoutIds = currentWork.attachments.filter(
+          (attachment) => !attachment?.id,
+        );
+        return {
+          ...currentWork,
+          attachments: [...attachmentsWithoutIds, ...attachmentsById.values()],
+        };
+      });
+    })
+    .catch((error) => {
+      console.error("Could not load worker completed-work attachments:", error);
+      setAttachmentError(t("completed_work_attachment_backend_failed"));
+    });
+};
+
+const getWorkerAttachmentName = (attachment) => {
+  if (typeof attachment === "object" && (attachment.name || attachment.fileName || attachment.filename)) {
+    return attachment.name || attachment.fileName || attachment.filename;
+  }
+  const url =
+    typeof attachment === "string"
+      ? attachment
+      : typeof attachment?.url === "string"
+        ? attachment.url
+        : "";
+  if (url) {
+    try {
+      return decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || "");
+    } catch (error) {
+      return url.split("/").pop()?.split("?")[0] || t("completed_work_attachment_title");
+    }
+  }
+  return t("completed_work_attachment_title");
+};
+
+const getWorkerAttachmentType = (attachment) => {
+  if (attachment?.type) return attachment.type;
+  const filename = getWorkerAttachmentName(attachment).toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|bmp|svg)$/.test(filename)) return "image/*";
+  if (/\.(mp4|webm|mov|m4v)$/.test(filename)) return "video/*";
+  if (filename.endsWith(".pdf")) return "application/pdf";
+  return "application/octet-stream";
+};
+
+const closeWorkerCompletedWork = () => {
+  if (isAttachmentBusy) return;
+  setSelectedCompletedWork(null);
+  setCompletedWorkAttachmentMode("view");
+  setSelectedAttachmentPreview(null);
+  setIsAttachmentImageLightboxOpen(false);
+  setSelectedAttachmentFiles([]);
+  setAttachmentError("");
+  setAttachmentDeleteConfirmation(null);
+};
+
+const openWorkerAttachment = async (attachment) => {
+  const context = getWorkerAttachmentContext();
+  try {
+    const objectUrl = await getCompletedWorkAttachmentUrl(attachment, context.ownerUid, context);
+    setIsAttachmentImageLightboxOpen(false);
+    setSelectedAttachmentPreview({
+      attachment: {
+        ...((typeof attachment === "object" && attachment) || {}),
+        name: getWorkerAttachmentName(attachment),
+        type: getWorkerAttachmentType(attachment),
+      },
+      objectUrl,
+    });
+    setAttachmentError("");
+  } catch (error) {
+    console.error("Could not open worker completed-work attachment:", error);
+    setAttachmentError(t("completed_work_attachment_backend_failed"));
+  }
+};
+
+const handleWorkerAttachmentSelection = (event) => {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  if (!files.length || !selectedCompletedWork) return;
+  const validFiles = files.filter((file) => file.size <= MAX_COMPLETED_WORK_ATTACHMENT_BYTES);
+  const availableCount =
+    MAX_COMPLETED_WORK_ATTACHMENTS -
+    selectedCompletedWork.attachments.length -
+    selectedAttachmentFiles.length;
+  if (validFiles.length !== files.length) setAttachmentError(t("completed_work_attachment_size_limit"));
+  else if (validFiles.length > availableCount) {
+    setAttachmentError(t("completed_work_attachment_count_limit"));
+  } else setAttachmentError("");
+  setSelectedAttachmentFiles((currentFiles) => [
+    ...currentFiles,
+    ...validFiles.slice(0, Math.max(0, availableCount)),
+  ]);
+};
+
+const uploadWorkerAttachments = async () => {
+  const context = getWorkerAttachmentContext();
+  if (!selectedCompletedWork || !context.ownerUid || isAttachmentBusy) return;
+  setIsAttachmentBusy(true);
+  setAttachmentError("");
+  setAttachmentProgress(0);
+  try {
+    for (let index = 0; index < selectedAttachmentFiles.length; index += 1) {
+      const attachment = await uploadCompletedWorkAttachment(selectedAttachmentFiles[index], {
+        ...context,
+        onProgress: (progress) =>
+          setAttachmentProgress(
+            Math.round(((index + progress) / selectedAttachmentFiles.length) * 100),
+          ),
+      });
+      setSelectedCompletedWork((currentWork) =>
+        currentWork?.id === selectedCompletedWork.id
+          ? {
+              ...currentWork,
+              attachments: [...currentWork.attachments, attachment],
+            }
+          : currentWork,
+      );
+    }
+    setSelectedAttachmentFiles([]);
+  } catch (error) {
+    console.error("Could not upload worker completed-work attachment:", error);
+    setAttachmentError(t("completed_work_attachment_backend_failed"));
+  } finally {
+    setIsAttachmentBusy(false);
+    setAttachmentProgress(0);
+  }
+};
+
+const deleteWorkerAttachment = async () => {
+  const attachment = attachmentDeleteConfirmation;
+  const context = getWorkerAttachmentContext();
+  if (!attachment || !context.ownerUid || isAttachmentBusy) return;
+  setAttachmentDeleteConfirmation(null);
+  setIsAttachmentBusy(true);
+  setAttachmentError("");
+  try {
+    await deleteCompletedWorkAttachment(attachment, context);
+    setSelectedCompletedWork((currentWork) =>
+      currentWork
+        ? {
+            ...currentWork,
+            attachments: currentWork.attachments.filter(
+              (candidate) =>
+                candidate.id !== attachment.id || candidate.localId !== attachment.localId,
+            ),
+          }
+        : currentWork,
+    );
+    setAttachmentDeleteConfirmation(null);
+  } catch (error) {
+    console.error("Could not delete worker completed-work attachment:", error);
+    setAttachmentError(t("completed_work_attachment_backend_failed"));
+  } finally {
+    setIsAttachmentBusy(false);
+  }
+};
 
 useEffect(() => {
   const role = localStorage.getItem("role");
@@ -968,15 +1201,50 @@ const handleOpenDetail = (appearance = null) => {
               }
 
               return projectHistory.slice().reverse().map((item, index) => (
-                <div key={`${item.objectName || "work"}-${item.date || "work"}-${index}`} className="project-history-item">
+                <div
+                  key={`${item.objectName || "work"}-${item.date || "work"}-${item.id || index}`}
+                  className="project-history-item"
+                  role={item.isCurrent ? undefined : "button"}
+                  tabIndex={item.isCurrent ? undefined : 0}
+                  aria-label={item.isCurrent ? undefined : t("completed_work_attach_files")}
+                  onClick={
+                    item.isCurrent
+                      ? undefined
+                      : (event) => {
+                          if (event.target.closest?.("button")) return;
+                          openWorkerCompletedWork(item);
+                        }
+                  }
+                  onKeyDown={(event) => {
+                    if (item.isCurrent || (event.key !== "Enter" && event.key !== " ")) return;
+                    event.preventDefault();
+                    openWorkerCompletedWork(item);
+                  }}
+                >
                   <div className="history-main">
                     <div className="history-text">
                       <strong>{item.work || t("noma'lum_ish")}</strong>
                       <span>{item.percent || "100%"}</span>
-                      {item.objectName && (
-                        <span className="worker-object-name">{item.objectName}</span>
-                      )}
+                      <span className="worker-object-name">
+                        {item.objectName || t("barcha_ishchilar")}
+                      </span>
                     </div>
+                    {!item.isCurrent && (
+                      <div className="project-history-actions">
+                        <button
+                          type="button"
+                          className="work-attachment-button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openWorkerCompletedWork(item, "upload");
+                          }}
+                          title={t("completed_work_attach_files")}
+                          aria-label={t("completed_work_attach_files")}
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {item.date && (
                     <div className="history-details">
@@ -1123,6 +1391,398 @@ const handleOpenDetail = (appearance = null) => {
           </div>
         </div>
       )}
+
+      {selectedCompletedWork && (
+        createPortal(
+          <div
+            className="completed-work-attachment-overlay"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) closeWorkerCompletedWork();
+            }}
+          >
+            <section
+              className="completed-work-attachment-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="worker-completed-work-attachment-title"
+            >
+              <header className="completed-work-attachment-header">
+                <div>
+                  <h2 id="worker-completed-work-attachment-title">
+                    {t("completed_work_attachment_title")}
+                  </h2>
+                  <p>
+                    {[selectedCompletedWork.work, selectedCompletedWork.date]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="completed-work-attachment-close"
+                  onClick={closeWorkerCompletedWork}
+                  disabled={isAttachmentBusy}
+                  aria-label={t("yopish")}
+                >
+                  ×
+                </button>
+              </header>
+
+              <div className="completed-work-attachment-body">
+                <div className="completed-work-attachment-section">
+                  <h3>{t("completed_work_attachment_existing")}</h3>
+                  {selectedCompletedWork.attachments.length ? (
+                    <div className="completed-work-attachment-chips">
+                      {selectedCompletedWork.attachments.map((attachment, index) => {
+                        const ownerUid = auth.currentUser?.uid;
+                        const name = getWorkerAttachmentName(attachment);
+                        const canOpen =
+                          Boolean(attachment?.storageType === "backend" && attachment.id) ||
+                          Boolean(
+                            typeof attachment?.url === "string" &&
+                              /^https?:\/\//i.test(attachment.url),
+                          ) ||
+                          Boolean(
+                            typeof attachment === "string" &&
+                              /^https?:\/\//i.test(attachment),
+                          ) ||
+                          Boolean(
+                            typeof attachment?.localId === "string" &&
+                              attachment.localId.startsWith(`${ownerUid}:`),
+                          );
+                        const canDelete =
+                          Boolean(
+                            attachment?.storageType === "backend" &&
+                              attachment.ownerUid === ownerUid,
+                          ) ||
+                          Boolean(
+                            typeof attachment?.localId === "string" &&
+                              attachment.localId.startsWith(`${ownerUid}:`),
+                          );
+                        const attachmentKey =
+                          attachment?.localId || attachment?.id || `${name}-${index}`;
+                        const icon = getWorkerAttachmentType(attachment).startsWith("image/")
+                          ? "🖼️"
+                          : getWorkerAttachmentType(attachment).startsWith("video/")
+                            ? "🎬"
+                            : "📄";
+                        const content = (
+                          <>
+                            <span aria-hidden="true">{icon}</span>
+                            <span className="completed-work-attachment-name">{name}</span>
+                          </>
+                        );
+
+                        return canOpen ? (
+                          <div
+                            className="completed-work-attachment-chip-row"
+                            key={attachmentKey}
+                          >
+                            <button
+                              type="button"
+                              className="completed-work-attachment-chip"
+                              disabled={isAttachmentBusy}
+                              onClick={() => openWorkerAttachment(attachment)}
+                              title={name}
+                            >
+                              {content}
+                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                className="completed-work-attachment-chip-delete"
+                                disabled={isAttachmentBusy}
+                                onClick={() => setAttachmentDeleteConfirmation(attachment)}
+                                title={t("completed_work_attachment_delete")}
+                                aria-label={`${t("completed_work_attachment_delete")} ${name}`}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span
+                            className="completed-work-attachment-chip unavailable"
+                            key={attachmentKey}
+                            title={t("completed_work_attachment_local_only")}
+                          >
+                            {content}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="completed-work-attachment-empty">
+                      {t("completed_work_attachment_empty")}
+                    </p>
+                  )}
+                </div>
+
+                <p className="completed-work-attachment-local-notice">
+                  {t(
+                    isAttachmentApiConfigured()
+                      ? "completed_work_attachment_local_notice"
+                      : "completed_work_attachment_api_unconfigured_notice",
+                  )}
+                </p>
+
+                {selectedAttachmentPreview && (
+                  <section className="completed-work-attachment-preview">
+                    <div className="completed-work-attachment-preview-header">
+                      <h3 title={selectedAttachmentPreview.attachment.name}>
+                        {selectedAttachmentPreview.attachment.name}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAttachmentPreview(null);
+                          setIsAttachmentImageLightboxOpen(false);
+                        }}
+                        aria-label={t("yopish")}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    {selectedAttachmentPreview.attachment.type.startsWith("image/") ? (
+                      <div
+                        className="completed-work-attachment-image-stage"
+                        onClick={() => setIsAttachmentImageLightboxOpen(true)}
+                      >
+                        <img
+                          className="completed-work-attachment-preview-image"
+                          src={selectedAttachmentPreview.objectUrl}
+                          alt={selectedAttachmentPreview.attachment.name}
+                        />
+                      </div>
+                    ) : selectedAttachmentPreview.attachment.type.startsWith("video/") ? (
+                      <video
+                        className="completed-work-attachment-preview-video"
+                        src={selectedAttachmentPreview.objectUrl}
+                        controls
+                        preload="metadata"
+                      >
+                        {t("completed_work_attachment_preview_unsupported")}
+                      </video>
+                    ) : selectedAttachmentPreview.attachment.type === "application/pdf" ? (
+                      <iframe
+                        className="completed-work-attachment-preview-pdf"
+                        src={selectedAttachmentPreview.objectUrl}
+                        title={selectedAttachmentPreview.attachment.name}
+                      />
+                    ) : (
+                      <div className="completed-work-attachment-preview-download">
+                        <p>{t("completed_work_attachment_preview_unsupported")}</p>
+                        <a
+                          href={selectedAttachmentPreview.objectUrl}
+                          download={selectedAttachmentPreview.attachment.name}
+                        >
+                          {t("completed_work_attachment_download")}
+                        </a>
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {completedWorkAttachmentMode === "upload" && (
+                  <>
+                    <label
+                      className={`completed-work-attachment-picker${
+                        isAttachmentApiConfigured() ? "" : " is-disabled"
+                      }`}
+                      aria-disabled={!isAttachmentApiConfigured()}
+                    >
+                      <input
+                        type="file"
+                        multiple
+                        onChange={handleWorkerAttachmentSelection}
+                        disabled={isAttachmentBusy || !isAttachmentApiConfigured()}
+                      />
+                      <span className="completed-work-attachment-picker-icon">+</span>
+                      <span>
+                        <strong>{t("completed_work_attachment_choose")}</strong>
+                        <small>{t("completed_work_attachment_limit")}</small>
+                      </span>
+                    </label>
+
+                    {selectedAttachmentFiles.length > 0 && (
+                      <div className="completed-work-selected-files">
+                        {selectedAttachmentFiles.map((file, index) => (
+                          <div
+                            className="completed-work-selected-file"
+                            key={`${file.name}-${index}`}
+                          >
+                            <span
+                              className="completed-work-selected-file-name"
+                              title={file.name}
+                            >
+                              {file.name}
+                            </span>
+                            <small>{(file.size / (1024 * 1024)).toFixed(1)} MB</small>
+                            {!isAttachmentBusy && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedAttachmentFiles((files) =>
+                                    files.filter((_, fileIndex) => fileIndex !== index),
+                                  )
+                                }
+                                aria-label={`${t("completed_work_attachment_remove")} ${file.name}`}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {attachmentError && (
+                  <p className="completed-work-attachment-error" role="alert">
+                    {attachmentError}
+                  </p>
+                )}
+
+                {isAttachmentBusy && (
+                  <div
+                    className="completed-work-upload-progress"
+                    role="progressbar"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow={attachmentProgress}
+                    aria-label={t("completed_work_attachment_uploading")}
+                  >
+                    <div>
+                      <span>{t("completed_work_attachment_uploading")}</span>
+                      <span>{attachmentProgress}%</span>
+                    </div>
+                    <div className="completed-work-upload-progress-track">
+                      <span style={{ width: `${attachmentProgress}%` }} />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <footer className="completed-work-attachment-footer">
+                <button
+                  type="button"
+                  className="completed-work-attachment-cancel"
+                  disabled={isAttachmentBusy}
+                  onClick={closeWorkerCompletedWork}
+                >
+                  {t("yopish")}
+                </button>
+                {completedWorkAttachmentMode === "upload" && (
+                  <button
+                    type="button"
+                    className="completed-work-attachment-save"
+                    disabled={
+                      !selectedAttachmentFiles.length ||
+                      isAttachmentBusy ||
+                      !isAttachmentApiConfigured() ||
+                      selectedCompletedWork.attachments.length +
+                        selectedAttachmentFiles.length >
+                        MAX_COMPLETED_WORK_ATTACHMENTS
+                    }
+                    onClick={uploadWorkerAttachments}
+                  >
+                    {isAttachmentBusy
+                      ? t("completed_work_attachment_uploading")
+                      : t("completed_work_attachment_upload")}
+                  </button>
+                )}
+              </footer>
+            </section>
+          </div>,
+          document.body,
+        )
+      )}
+
+      {attachmentDeleteConfirmation &&
+        createPortal(
+          <div
+            className="completed-work-attachment-confirm-overlay"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setAttachmentDeleteConfirmation(null);
+              }
+            }}
+          >
+            <section
+              className="completed-work-attachment-confirm-dialog"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="worker-attachment-confirm-title"
+              aria-describedby="worker-attachment-confirm-message"
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <div className="completed-work-attachment-confirm-icon" aria-hidden="true">
+                !
+              </div>
+              <h3 id="worker-attachment-confirm-title">
+                {t("completed_work_attachment_delete")}
+              </h3>
+              <p id="worker-attachment-confirm-message">
+                {t("completed_work_attachment_delete_confirm")}
+              </p>
+              <p className="completed-work-attachment-confirm-filename">
+                {getWorkerAttachmentName(attachmentDeleteConfirmation)}
+              </p>
+              <div className="completed-work-attachment-confirm-actions">
+                <button
+                  type="button"
+                  onClick={() => setAttachmentDeleteConfirmation(null)}
+                  disabled={isAttachmentBusy}
+                >
+                  {t("Cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="is-danger"
+                  onClick={deleteWorkerAttachment}
+                  disabled={isAttachmentBusy}
+                >
+                  {t("Delete")}
+                </button>
+              </div>
+            </section>
+          </div>,
+          document.body,
+        )}
+
+      {isAttachmentImageLightboxOpen &&
+        selectedAttachmentPreview &&
+        createPortal(
+          <div
+            className="completed-work-image-lightbox"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setIsAttachmentImageLightboxOpen(false);
+              }
+            }}
+          >
+            <div
+              className="completed-work-image-lightbox-content"
+              role="dialog"
+              aria-modal="true"
+            >
+              <button
+                type="button"
+                className="completed-work-image-lightbox-close"
+                onClick={() => setIsAttachmentImageLightboxOpen(false)}
+                aria-label={t("yopish")}
+              >
+                ×
+              </button>
+              <img
+                src={selectedAttachmentPreview.objectUrl}
+                alt={selectedAttachmentPreview.attachment.name}
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

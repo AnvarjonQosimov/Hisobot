@@ -33,13 +33,18 @@ test("accepts a signed Firebase token for the configured project", async (contex
   const token = createToken(privateKey, kid, {
     aud: "test-project",
     auth_time: now,
+    email: "worker@example.com",
+    email_verified: true,
     exp: now + 3600,
     iat: now,
     iss: "https://securetoken.google.com/test-project",
     sub: "worker-123",
   });
 
-  assert.deepEqual(await verifyFirebaseIdToken(token, "test-project"), { uid: "worker-123" });
+  assert.deepEqual(await verifyFirebaseIdToken(token, "test-project"), {
+    uid: "worker-123",
+    email: "worker@example.com",
+  });
 });
 
 test("rejects a token issued for a different Firebase project", async (context) => {

@@ -11,8 +11,10 @@ import { db, auth } from "../Firebase/Firebase";
 import {
   deleteCompletedWorkAttachment,
   getCompletedWorkAttachmentFile,
+  getCompletedWorkEntryId,
   getCompletedWorkAttachmentUrl,
   isAttachmentApiConfigured,
+  listCompletedWorkAttachments,
   MAX_COMPLETED_WORK_ATTACHMENT_BYTES,
   MAX_COMPLETED_WORK_ATTACHMENTS,
   uploadCompletedWorkAttachment,
@@ -213,6 +215,8 @@ function Hisobot() {
   const [isCompletedWorkImageLightboxOpen, setIsCompletedWorkImageLightboxOpen] =
     useState(false);
   const [deletingCompletedWorkAttachmentId, setDeletingCompletedWorkAttachmentId] = useState(null);
+  const [completedWorkAttachmentDeleteConfirmation, setCompletedWorkAttachmentDeleteConfirmation] =
+    useState(null);
   const [completedWorkAttachmentMode, setCompletedWorkAttachmentMode] = useState("view");
   const [selectedCompletedWorkFiles, setSelectedCompletedWorkFiles] = useState([]);
   const [isUploadingCompletedWorkFiles, setIsUploadingCompletedWorkFiles] = useState(false);
@@ -227,13 +231,20 @@ function Hisobot() {
   }, [selectedCompletedWorkAttachmentPreview]);
 
   useEffect(() => {
-    if (!isCompletedWorkImageLightboxOpen) return undefined;
+    if (!isCompletedWorkImageLightboxOpen && !completedWorkAttachmentDeleteConfirmation) {
+      return undefined;
+    }
     const handleKeyDown = (event) => {
-      if (event.key === "Escape") setIsCompletedWorkImageLightboxOpen(false);
+      if (event.key !== "Escape") return;
+      if (completedWorkAttachmentDeleteConfirmation) {
+        setCompletedWorkAttachmentDeleteConfirmation(null);
+      } else {
+        setIsCompletedWorkImageLightboxOpen(false);
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isCompletedWorkImageLightboxOpen]);
+  }, [isCompletedWorkImageLightboxOpen, completedWorkAttachmentDeleteConfirmation]);
 
   // Linear Stats State
   const [chartPeriod, setChartPeriod] = useState("week"); // day, week, month, year
@@ -2287,18 +2298,53 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setSelectedCompletedWorkAttachmentPreview(null);
     setIsCompletedWorkImageLightboxOpen(false);
     setCompletedWorkAttachmentMode(mode);
+    const entryId = getCompletedWorkEntryId(workerId, item);
     setSelectedCompletedWork({
       workerId,
       workerName: selectedWorker?.workerName || "",
       objectId,
       historyIndex,
-      id: item.id || `completed-${workerId}-${Date.now()}-${historyIndex}`,
+      id: entryId,
       date: item.date || "",
       work: item.work || "",
       attachments: Array.isArray(item.attachments) ? item.attachments : [],
     });
     setSelectedCompletedWorkFiles([]);
     setCompletedWorkUploadProgress(0);
+
+    const ownerUid = auth.currentUser?.uid;
+    if (ownerUid && isAttachmentApiConfigured()) {
+      listCompletedWorkAttachments({
+        ownerUid,
+        workerId,
+        entryId,
+        bossEmail: username,
+      })
+        .then((serverAttachments) => {
+          setSelectedCompletedWork((currentWork) => {
+            if (!currentWork || currentWork.id !== entryId) return currentWork;
+            const attachmentsById = new Map(
+              currentWork.attachments
+                .filter((attachment) => attachment?.id)
+                .map((attachment) => [attachment.id, attachment]),
+            );
+            serverAttachments.forEach((attachment) => {
+              attachmentsById.set(attachment.id, attachment);
+            });
+            const existingWithoutIds = currentWork.attachments.filter(
+              (attachment) => !attachment?.id,
+            );
+            return {
+              ...currentWork,
+              attachments: [...existingWithoutIds, ...attachmentsById.values()],
+            };
+          });
+        })
+        .catch((error) => {
+          console.error("Could not load completed-work attachments:", error);
+          setCompletedWorkUploadError(getCompletedWorkUploadErrorMessage(error));
+        });
+    }
   };
 
   const closeCompletedWorkAttachmentManager = () => {
@@ -2418,6 +2464,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           ownerUid,
           workerId: selectedCompletedWork.workerId,
           entryId,
+          bossEmail: username,
           onProgress: (progress) => {
             const overallProgress =
               ((index + progress) / selectedCompletedWorkFiles.length) * 100;
@@ -2489,7 +2536,12 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       await Promise.all(
         uploadedAttachments.map(async (attachment) => {
           try {
-            await deleteCompletedWorkAttachment(attachment);
+            await deleteCompletedWorkAttachment(attachment, {
+              ownerUid,
+              workerId: selectedCompletedWork.workerId,
+              entryId: selectedCompletedWork.id,
+              bossEmail: username,
+            });
           } catch (cleanupError) {
             console.error("Could not clean up an incomplete attachment upload:", cleanupError);
           }
@@ -2508,10 +2560,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       ownerUid && attachment?.localId?.startsWith(`${ownerUid}:`),
     );
     const isBackendAttachment = Boolean(
-      ownerUid &&
-        attachment?.ownerUid === ownerUid &&
-        attachment?.storageType === "backend" &&
-        attachment?.id,
+      ownerUid && attachment?.storageType === "backend" && attachment?.id,
     );
     if (!isLocalAttachment && !isBackendAttachment) {
       window.alert(t("completed_work_attachment_owner_only"));
@@ -2523,7 +2572,11 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       let objectUrl;
 
       if (isBackendAttachment) {
-        objectUrl = await getCompletedWorkAttachmentUrl(attachment, ownerUid);
+        objectUrl = await getCompletedWorkAttachmentUrl(attachment, ownerUid, {
+          workerId: selectedCompletedWork.workerId,
+          entryId: selectedCompletedWork.id,
+          bossEmail: username,
+        });
       } else if (!isAttachmentApiConfigured()) {
         objectUrl = await getCompletedWorkAttachmentUrl(attachment, ownerUid);
       } else {
@@ -2535,6 +2588,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
             ownerUid,
             workerId: selectedCompletedWork.workerId,
             entryId: selectedCompletedWork.id,
+            bossEmail: username,
             onProgress: (progress) =>
               setCompletedWorkUploadProgress(Math.round(progress * 100)),
           });
@@ -2591,7 +2645,11 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 }
               : currentWork,
           );
-          objectUrl = await getCompletedWorkAttachmentUrl(previewAttachment, ownerUid);
+          objectUrl = await getCompletedWorkAttachmentUrl(previewAttachment, ownerUid, {
+            workerId: selectedCompletedWork.workerId,
+            entryId: selectedCompletedWork.id,
+            bossEmail: username,
+          });
         } catch (migrationError) {
           console.error("Could not migrate a local attachment to shared storage:", migrationError);
           setCompletedWorkUploadError(getCompletedWorkUploadErrorMessage(migrationError));
@@ -2613,7 +2671,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     }
   };
 
-  const handleDeleteCompletedWorkAttachment = async (attachment) => {
+  const handleRequestDeleteCompletedWorkAttachment = (attachment) => {
     if (
       !selectedCompletedWork ||
       isAssistant ||
@@ -2622,13 +2680,30 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     ) {
       return;
     }
-    if (!window.confirm(t("completed_work_attachment_delete_confirm"))) return;
+    setCompletedWorkAttachmentDeleteConfirmation(attachment);
+  };
 
+  const handleDeleteCompletedWorkAttachment = async (attachment) => {
+    if (
+      !attachment ||
+      !selectedCompletedWork ||
+      isAssistant ||
+      isUploadingCompletedWorkFiles ||
+      deletingCompletedWorkAttachmentId
+    ) {
+      return;
+    }
+    setCompletedWorkAttachmentDeleteConfirmation(null);
     const attachmentKey = attachment.localId || attachment.id;
     setDeletingCompletedWorkAttachmentId(attachmentKey);
     setCompletedWorkUploadError("");
     try {
-      await deleteCompletedWorkAttachment(attachment);
+      await deleteCompletedWorkAttachment(attachment, {
+        ownerUid: auth.currentUser?.uid,
+        workerId: selectedCompletedWork.workerId,
+        entryId: selectedCompletedWork.id,
+        bossEmail: username,
+      });
       const isTargetAttachment = (candidate) =>
         (attachment.localId && candidate.localId === attachment.localId) ||
         (attachment.id && candidate.id === attachment.id);
@@ -2696,9 +2771,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           const canOpen = Boolean(
             ownerUid &&
               (attachment.localId?.startsWith(`${ownerUid}:`) ||
-                (attachment.ownerUid === ownerUid &&
-                  attachment.storageType === "backend" &&
-                  attachment.id)),
+                (attachment.storageType === "backend" && attachment.id)),
           );
           const attachmentKey = attachment.localId || attachment.id || attachment.name;
           const icon = attachment.type?.startsWith("image/")
@@ -2733,7 +2806,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   disabled={Boolean(deletingCompletedWorkAttachmentId)}
                   onClick={(event) => {
                     event.stopPropagation();
-                    handleDeleteCompletedWorkAttachment(attachment);
+                    handleRequestDeleteCompletedWorkAttachment(attachment);
                   }}
                   title={t("completed_work_attachment_delete")}
                   aria-label={`${t("completed_work_attachment_delete")} ${attachment.name}`}
@@ -6646,6 +6719,59 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         </div>,
         document.body,
       )}
+      {completedWorkAttachmentDeleteConfirmation &&
+        createPortal(
+          <div
+            className="completed-work-attachment-confirm-overlay"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setCompletedWorkAttachmentDeleteConfirmation(null);
+              }
+            }}
+          >
+            <section
+              className="completed-work-attachment-confirm-dialog"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="completed-work-attachment-confirm-title"
+              aria-describedby="completed-work-attachment-confirm-message"
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <div className="completed-work-attachment-confirm-icon" aria-hidden="true">
+                !
+              </div>
+              <h3 id="completed-work-attachment-confirm-title">
+                {t("completed_work_attachment_delete")}
+              </h3>
+              <p id="completed-work-attachment-confirm-message">
+                {t("completed_work_attachment_delete_confirm")}
+              </p>
+              <p className="completed-work-attachment-confirm-filename">
+                {completedWorkAttachmentDeleteConfirmation.name}
+              </p>
+              <div className="completed-work-attachment-confirm-actions">
+                <button
+                  type="button"
+                  onClick={() => setCompletedWorkAttachmentDeleteConfirmation(null)}
+                >
+                  {t("Cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="is-danger"
+                  onClick={() =>
+                    handleDeleteCompletedWorkAttachment(
+                      completedWorkAttachmentDeleteConfirmation,
+                    )
+                  }
+                >
+                  {t("Delete")}
+                </button>
+              </div>
+            </section>
+          </div>,
+          document.body,
+        )}
       {isCompletedWorkImageLightboxOpen &&
         selectedCompletedWorkAttachmentPreview &&
         createPortal(

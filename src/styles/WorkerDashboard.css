@@ -209,3 +209,343 @@
         align-self: flex-start;
     }
 }
+
+.WorkerDashboard .project-history-item.has-worker-attachments {
+    cursor: pointer;
+}
+
+.WorkerDashboard .project-history-item.has-worker-attachments:hover,
+.WorkerDashboard .project-history-item.has-worker-attachments:focus-visible {
+    outline: 1px solid rgba(129, 140, 248, 0.55);
+    background: rgba(99, 102, 241, 0.1);
+}
+
+.WorkerDashboard .worker-completed-work-attachments-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+    border: 1px solid rgba(129, 140, 248, 0.45);
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: rgba(79, 70, 229, 0.18);
+    color: #dbeafe;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.WorkerDashboard .worker-completed-work-attachments-button:hover {
+    background: rgba(79, 70, 229, 0.35);
+}
+
+.WorkerDashboard .worker-completed-work-attachment-count {
+    min-width: 18px;
+    border-radius: 10px;
+    padding: 1px 5px;
+    background: rgba(129, 140, 248, 0.25);
+    text-align: center;
+}
+
+.worker-attachment-overlay {
+    position: fixed;
+    z-index: 3000;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 18px;
+    background: rgba(3, 5, 20, 0.78);
+    backdrop-filter: blur(7px);
+}
+
+.worker-attachment-modal {
+    display: flex;
+    width: min(680px, 100%);
+    max-height: min(88vh, 900px);
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid rgba(129, 140, 248, 0.3);
+    border-radius: 18px;
+    background: #11152b;
+    color: #eef2ff;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+}
+
+.worker-attachment-header,
+.worker-attachment-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.worker-attachment-header h2,
+.worker-attachment-header p,
+.worker-attachment-section h3,
+.worker-attachment-preview h3 {
+    margin: 0;
+}
+
+.worker-attachment-header p {
+    margin-top: 5px;
+    color: #a5b4fc;
+    font-size: 13px;
+}
+
+.worker-attachment-header > button,
+.worker-attachment-preview-header > button {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 10px;
+    background: rgba(148, 163, 184, 0.14);
+    color: #eef2ff;
+    font-size: 22px;
+    cursor: pointer;
+}
+
+.worker-attachment-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow: auto;
+    padding: 18px 20px;
+}
+
+.worker-attachment-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.worker-attachment-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.worker-attachment-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.worker-attachment-open {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid rgba(129, 140, 248, 0.28);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: rgba(30, 41, 79, 0.55);
+    color: #eef2ff;
+    text-align: left;
+    cursor: pointer;
+}
+
+.worker-attachment-name,
+.worker-attachment-selected span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.worker-attachment-delete,
+.worker-attachment-selected button {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border: 1px solid rgba(248, 113, 113, 0.3);
+    border-radius: 9px;
+    background: rgba(127, 29, 29, 0.18);
+    color: #fecaca;
+    font-size: 20px;
+    cursor: pointer;
+}
+
+.worker-attachment-empty {
+    margin: 0;
+    color: #a5b4fc;
+}
+
+.worker-attachment-picker {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: 1px dashed rgba(129, 140, 248, 0.5);
+    border-radius: 12px;
+    padding: 14px;
+    background: rgba(30, 41, 79, 0.35);
+    cursor: pointer;
+}
+
+.worker-attachment-picker input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.worker-attachment-picker > span:first-of-type {
+    display: grid;
+    width: 34px;
+    height: 34px;
+    place-items: center;
+    border-radius: 10px;
+    background: rgba(99, 102, 241, 0.3);
+    font-size: 22px;
+}
+
+.worker-attachment-picker > span:last-child {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.worker-attachment-picker small {
+    color: #a5b4fc;
+}
+
+.worker-attachment-selected {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.worker-attachment-selected > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-radius: 8px;
+    padding: 6px 8px;
+    background: rgba(30, 41, 79, 0.45);
+}
+
+.worker-attachment-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.worker-attachment-preview-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.worker-attachment-preview-header h3 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.worker-attachment-preview img,
+.worker-attachment-preview video,
+.worker-attachment-preview iframe {
+    width: 100%;
+    max-height: 52vh;
+    border: 0;
+    border-radius: 10px;
+    background: #080b18;
+    object-fit: contain;
+}
+
+.worker-attachment-preview iframe {
+    height: 52vh;
+}
+
+.worker-attachment-preview a {
+    color: #a5b4fc;
+}
+
+.worker-attachment-error {
+    margin: 0;
+    color: #fca5a5;
+}
+
+.worker-attachment-progress {
+    color: #a5b4fc;
+}
+
+.worker-attachment-confirm {
+    position: sticky;
+    bottom: 0;
+    border: 1px solid rgba(248, 113, 113, 0.35);
+    border-radius: 12px;
+    padding: 14px;
+    background: #241827;
+}
+
+.worker-attachment-confirm > div {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.worker-attachment-confirm button,
+.worker-attachment-footer button {
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 9px;
+    padding: 9px 13px;
+    background: rgba(148, 163, 184, 0.12);
+    color: #eef2ff;
+    cursor: pointer;
+}
+
+.worker-attachment-confirm button.is-danger {
+    border-color: rgba(248, 113, 113, 0.4);
+    background: rgba(185, 28, 28, 0.3);
+}
+
+.worker-attachment-footer {
+    justify-content: flex-end;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    border-bottom: 0;
+}
+
+.worker-attachment-footer button.is-primary {
+    border-color: rgba(129, 140, 248, 0.5);
+    background: #4f46e5;
+}
+
+.worker-attachment-modal button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+@media (max-width: 520px) {
+    .worker-attachment-overlay {
+        padding: 8px;
+    }
+
+    .worker-attachment-modal {
+        max-height: 94vh;
+        border-radius: 14px;
+    }
+
+    .worker-attachment-header,
+    .worker-attachment-footer,
+    .worker-attachment-body {
+        padding-right: 14px;
+        padding-left: 14px;
+    }
+
+    .WorkerDashboard .worker-completed-work-attachments-button {
+        margin-top: 8px;
+    }
+
+    .WorkerDashboard .project-history-item .history-main {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .WorkerDashboard .worker-completed-work-attachments-button {
+        align-self: flex-start;
+    }
+}

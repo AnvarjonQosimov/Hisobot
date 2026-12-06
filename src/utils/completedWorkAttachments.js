@@ -37,6 +37,43 @@ const getApiBaseUrl = () => {
 export const isAttachmentApiConfigured = () =>
   Boolean(process.env.REACT_APP_ATTACHMENT_API_URL?.trim());
 
+export const getCompletedWorkEntryId = (workerId, item) => {
+  if (item?.id !== undefined && item?.id !== null && String(item.id)) {
+    return String(item.id);
+  }
+
+  const identity = JSON.stringify([
+    workerId,
+    item?.date || "",
+    item?.work || "",
+    item?.objectName || "",
+    item?.percent || "",
+    item?.type || "",
+    item?.amount || "",
+    item?.received || "",
+    item?.currency || "",
+    item?.receivedCurrency || "",
+  ]);
+  let firstHash = 2166136261;
+  let secondHash = 5381;
+  for (let index = 0; index < identity.length; index += 1) {
+    const character = identity.charCodeAt(index);
+    firstHash = Math.imul(firstHash ^ character, 16777619) >>> 0;
+    secondHash = (Math.imul(secondHash, 33) ^ character) >>> 0;
+  }
+  return `legacy-${firstHash.toString(36)}-${secondHash.toString(36)}`;
+};
+
+const createAttachmentApiUrl = (path, accessContext = {}) => {
+  const url = new URL(`${getApiBaseUrl()}${path}`);
+  ["bossEmail", "workerId", "entryId"].forEach((key) => {
+    if (accessContext[key] !== undefined && accessContext[key] !== null) {
+      url.searchParams.set(key, String(accessContext[key]));
+    }
+  });
+  return url.toString();
+};
+
 const getAuthToken = async (ownerUid) => {
   const user = auth.currentUser;
   if (!user || user.uid !== ownerUid) {
@@ -102,7 +139,7 @@ const openDatabase = () => {
 
 export const uploadCompletedWorkAttachment = async (
   file,
-  { ownerUid, workerId, entryId, onProgress },
+  { ownerUid, workerId, entryId, bossEmail, onProgress },
 ) => {
   if (
     !file ||
@@ -122,6 +159,7 @@ export const uploadCompletedWorkAttachment = async (
   const formData = new FormData();
   formData.append("workerId", String(workerId));
   formData.append("entryId", String(entryId));
+  if (bossEmail) formData.append("bossEmail", bossEmail);
   formData.append("file", file, file.name || "attachment");
 
   const attachment = await new Promise((resolve, reject) => {
@@ -195,18 +233,30 @@ export const getCompletedWorkAttachmentFile = async (localId, ownerUid) => {
   });
 };
 
-export const getCompletedWorkAttachmentUrl = async (attachment, ownerUid) => {
+export const getCompletedWorkAttachmentUrl = async (
+  attachment,
+  ownerUid,
+  accessContext = {},
+) => {
+  if (typeof attachment === "string" && /^https?:\/\//i.test(attachment)) {
+    return attachment;
+  }
+  if (
+    typeof attachment?.url === "string" &&
+    /^https?:\/\//i.test(attachment.url)
+  ) {
+    return attachment.url;
+  }
   if (attachment?.storageType === "backend") {
-    if (!ownerUid || attachment.ownerUid !== ownerUid || !attachment.id) {
+    if (!ownerUid || !attachment.id) {
       throw createAttachmentError(
         "local-attachment-owner-mismatch",
-        "This attachment belongs to another account.",
+        "Sign in to open this attachment.",
       );
     }
-    const apiBaseUrl = getApiBaseUrl();
     const token = await getAuthToken(ownerUid);
     const response = await fetch(
-      `${apiBaseUrl}/api/attachments/${encodeURIComponent(attachment.id)}`,
+      createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, accessContext),
       { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!response.ok) throw await getResponseError(response);
@@ -218,18 +268,20 @@ export const getCompletedWorkAttachmentUrl = async (attachment, ownerUid) => {
   return URL.createObjectURL(file);
 };
 
-export const deleteCompletedWorkAttachment = async (attachment) => {
+export const deleteCompletedWorkAttachment = async (
+  attachment,
+  { ownerUid = attachment?.ownerUid, ...accessContext } = {},
+) => {
   if (attachment?.storageType === "backend") {
-    if (!attachment.ownerUid || !attachment.id) {
+    if (!ownerUid || !attachment.id) {
       throw createAttachmentError(
         "local-attachment-owner-mismatch",
-        "This attachment belongs to another account.",
+        "Sign in to remove this attachment.",
       );
     }
-    const apiBaseUrl = getApiBaseUrl();
-    const token = await getAuthToken(attachment.ownerUid);
+    const token = await getAuthToken(ownerUid);
     const response = await fetch(
-      `${apiBaseUrl}/api/attachments/${encodeURIComponent(attachment.id)}`,
+      createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, accessContext),
       {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
@@ -256,4 +308,26 @@ export const deleteCompletedWorkAttachment = async (attachment) => {
           createAttachmentError("local-storage-delete-failed", "Could not remove the local file."),
       );
   });
+};
+
+export const listCompletedWorkAttachments = async ({
+  ownerUid,
+  workerId,
+  entryId,
+  bossEmail,
+}) => {
+  if (!ownerUid || workerId === null || workerId === undefined || !entryId || !bossEmail) {
+    throw createAttachmentError(
+      "attachment-context-required",
+      "Worker, employer, and completed-work details are required.",
+    );
+  }
+  const token = await getAuthToken(ownerUid);
+  const response = await fetch(
+    createAttachmentApiUrl("/api/attachments", { workerId, entryId, bossEmail }),
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) throw await getResponseError(response);
+  const body = await response.json();
+  return Array.isArray(body.attachments) ? body.attachments : [];
 };

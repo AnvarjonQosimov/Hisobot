@@ -58,6 +58,7 @@ const requireAuthentication = async (req, res, next) => {
 
   try {
     req.user = await verifyFirebaseIdToken(match[1], FIREBASE_PROJECT_ID);
+    req.firebaseIdToken = match[1];
     return next();
   } catch (error) {
     const status = Number.isInteger(error.status) ? error.status : 401;
@@ -80,13 +81,106 @@ const safeContentType = (value) =>
     ? value
     : "application/octet-stream";
 
-const receiveAttachment = (req, ownerUid) =>
+const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
+
+const firestoreDocumentUrl = (collection, documentId) =>
+  `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    FIREBASE_PROJECT_ID,
+  )}/databases/(default)/documents/${collection}/${encodeURIComponent(documentId)}`;
+
+const readFirestoreDocument = async (req, collection, documentId) => {
+  let response;
+  try {
+    response = await fetch(firestoreDocumentUrl(collection, documentId), {
+      headers: { Authorization: `Bearer ${req.firebaseIdToken}` },
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (error) {
+    throw new ApiError(503, "worker-access-unavailable", "Worker access could not be verified.");
+  }
+  if (response.status === 403 || response.status === 404) return null;
+  if (!response.ok) {
+    throw new ApiError(503, "worker-access-unavailable", "Worker access could not be verified.");
+  }
+  return response.json();
+};
+
+const firestoreFieldValue = (field) =>
+  field?.stringValue ?? field?.integerValue ?? field?.doubleValue ?? null;
+
+const verifyWorkerAccess = async (req, bossEmail, workerId) => {
+  const email = normalizeEmail(req.user.email);
+  if (!email || !bossEmail || workerId === undefined) {
+    return false;
+  }
+
+  const access = await readFirestoreDocument(req, "workerAccess", email);
+  const fields = access?.fields || {};
+  return (
+    normalizeEmail(firestoreFieldValue(fields.ownerEmail)) === email &&
+    firestoreFieldValue(fields.ownerUid) === req.user.uid &&
+    normalizeEmail(firestoreFieldValue(fields.bossEmail)) === normalizeEmail(bossEmail) &&
+    String(firestoreFieldValue(fields.workerId)) === String(workerId)
+  );
+};
+
+const hasWorkerAttachmentReference = (document, attachmentId) => {
+  const workerFields = document?.fields?.worker?.mapValue?.fields || {};
+  return ["history", "objectWorkHistory"].some((historyKey) => {
+    const entries = workerFields[historyKey]?.arrayValue?.values || [];
+    return entries.some((entry) => {
+      const attachmentValues =
+        entry?.mapValue?.fields?.attachments?.arrayValue?.values || [];
+      return attachmentValues.some((value) => {
+        const fields = value?.mapValue?.fields;
+        return (
+          firestoreFieldValue(fields?.id) === attachmentId ||
+          value?.stringValue === attachmentId
+        );
+      });
+    });
+  });
+};
+
+const authorizeAttachment = async (req, file, accessContext = req.query) => {
+  const metadata = file.metadata || {};
+  if (metadata.ownerUid === req.user.uid) return "owner";
+
+  const email = normalizeEmail(req.user.email);
+  if (email && email === normalizeEmail(metadata.bossEmail)) {
+    return "boss";
+  }
+
+  const bossEmail = normalizeEmail(accessContext.bossEmail || metadata.bossEmail);
+  const workerId = accessContext.workerId ?? metadata.workerId;
+  const entryId = accessContext.entryId;
+  if (!bossEmail || workerId === undefined || workerId === null) return null;
+  if (
+    metadata.workerId !== undefined &&
+    (String(metadata.workerId) !== String(workerId) ||
+      normalizeEmail(metadata.bossEmail) !== bossEmail ||
+      (entryId && String(metadata.entryId) !== String(entryId)))
+  ) {
+    return null;
+  }
+  if (!(await verifyWorkerAccess(req, bossEmail, workerId))) return null;
+
+  if (metadata.workerId === undefined) {
+    const workerDocumentId = encodeURIComponent(`${bossEmail}:${String(workerId)}`);
+    const workerDocument = await readFirestoreDocument(req, "workerData", workerDocumentId);
+    if (!hasWorkerAttachmentReference(workerDocument, file._id.toString())) return null;
+  }
+  return "worker";
+};
+
+const receiveAttachment = (req) =>
   new Promise((resolve, reject) => {
     let uploadStream;
     let hasFile = false;
     let settled = false;
     let size = 0;
     let fileInfo;
+    const fields = {};
 
     const fail = (error) => {
       if (settled) return;
@@ -106,9 +200,9 @@ const receiveAttachment = (req, ownerUid) =>
       busboy = Busboy({
         headers: req.headers,
         limits: {
-          fields: 2,
+          fields: 3,
           fieldNameSize: 100,
-          fieldSize: 256,
+          fieldSize: 512,
           files: 2,
           fileSize: MAX_FILE_BYTES,
         },
@@ -118,7 +212,19 @@ const receiveAttachment = (req, ownerUid) =>
       return;
     }
 
+    busboy.on("field", (fieldName, value) => {
+      if (!["workerId", "entryId", "bossEmail"].includes(fieldName) || fields[fieldName]) {
+        fail(new ApiError(400, "invalid-upload", "The upload details are invalid."));
+        return;
+      }
+      fields[fieldName] = value;
+    });
+
     busboy.on("file", (fieldName, file, info) => {
+      if (settled) {
+        file.resume();
+        return;
+      }
       if (fieldName !== "file" || hasFile) {
         file.resume();
         fail(new ApiError(400, "invalid-upload", "Upload exactly one file."));
@@ -126,38 +232,70 @@ const receiveAttachment = (req, ownerUid) =>
       }
 
       hasFile = true;
-      fileInfo = {
-        name: safeFilename(info.filename),
-        type: safeContentType(info.mimeType),
-      };
-      uploadStream = attachmentBucket.openUploadStream(fileInfo.name, {
-        metadata: {
-          ownerUid,
-          name: fileInfo.name,
-          contentType: fileInfo.type,
-        },
-      });
-      file.on("data", (chunk) => {
-        size += chunk.length;
-      });
-      file.once("limit", () => {
-        fail(new ApiError(413, "file-too-large", "Files must be 100 MB or less."));
-      });
-      uploadStream.once("error", () => {
-        fail(new ApiError(500, "upload-failed", "The file could not be stored."));
-      });
-      uploadStream.once("finish", () => {
-        if (settled) return;
-        settled = true;
-        resolve({
-          id: uploadStream.id.toString(),
-          name: fileInfo.name,
-          type: fileInfo.type,
-          size,
-          uploadedAt: new Date().toISOString(),
+      file.pause();
+      void (async () => {
+        const workerId = fields.workerId;
+        const entryId = fields.entryId;
+        const bossEmail = normalizeEmail(fields.bossEmail || req.user.email);
+        if (
+          !workerId ||
+          !entryId ||
+          workerId.length > 128 ||
+          entryId.length > 256 ||
+          !bossEmail.includes("@")
+        ) {
+          throw new ApiError(400, "invalid-upload", "The upload details are invalid.");
+        }
+        const isBoss = normalizeEmail(req.user.email) === bossEmail;
+        const isWorker = await verifyWorkerAccess(req, bossEmail, workerId);
+        if (!isBoss && !isWorker) {
+          throw new ApiError(403, "worker-access-denied", "You cannot upload to this work entry.");
+        }
+
+        fileInfo = {
+          name: safeFilename(info.filename),
+          type: safeContentType(info.mimeType),
+        };
+        uploadStream = attachmentBucket.openUploadStream(fileInfo.name, {
+          metadata: {
+            ownerUid: req.user.uid,
+            workerId,
+            entryId,
+            bossEmail,
+            name: fileInfo.name,
+            contentType: fileInfo.type,
+          },
         });
+        file.on("data", (chunk) => {
+          size += chunk.length;
+        });
+        file.once("limit", () => {
+          fail(new ApiError(413, "file-too-large", "Files must be 100 MB or less."));
+        });
+        uploadStream.once("error", () => {
+          fail(new ApiError(500, "upload-failed", "The file could not be stored."));
+        });
+        uploadStream.once("finish", () => {
+          if (settled) return;
+          settled = true;
+          resolve({
+            id: uploadStream.id.toString(),
+            name: fileInfo.name,
+            type: fileInfo.type,
+            size,
+            uploadedAt: new Date().toISOString(),
+            ownerUid: req.user.uid,
+            workerId,
+            entryId,
+            bossEmail,
+            storageType: "backend",
+          });
+        });
+        file.pipe(uploadStream);
+      })().catch((error) => {
+        file.resume();
+        fail(error);
       });
-      file.pipe(uploadStream);
     });
 
     busboy.once("filesLimit", () => {
@@ -198,11 +336,9 @@ app.get("/healthz", async (req, res) => {
 
 app.post("/api/attachments", requireAuthentication, async (req, res) => {
   try {
-    const uploaded = await receiveAttachment(req, req.user.uid);
+    const uploaded = await receiveAttachment(req);
     return res.status(201).json({
       ...uploaded,
-      ownerUid: req.user.uid,
-      storageType: "backend",
     });
   } catch (error) {
     const status = Number.isInteger(error.status) ? error.status : 500;
@@ -219,6 +355,50 @@ app.post("/api/attachments", requireAuthentication, async (req, res) => {
   }
 });
 
+app.get("/api/attachments", requireAuthentication, async (req, res) => {
+  const bossEmail = normalizeEmail(req.query.bossEmail);
+  const workerId = String(req.query.workerId || "");
+  const entryId = String(req.query.entryId || "");
+  if (!bossEmail || !workerId || !entryId) {
+    return res.status(400).json({ error: { code: "attachment-context-required" } });
+  }
+
+  try {
+    const isBoss = normalizeEmail(req.user.email) === bossEmail;
+    const isWorker = isBoss ? false : await verifyWorkerAccess(req, bossEmail, workerId);
+    if (!isBoss && !isWorker) {
+      return res.status(403).json({ error: { code: "worker-access-denied" } });
+    }
+
+    const files = await database
+      .collection("completedWorkAttachments.files")
+      .find({
+        "metadata.bossEmail": bossEmail,
+        "metadata.workerId": workerId,
+        "metadata.entryId": entryId,
+      })
+      .sort({ uploadDate: 1 })
+      .toArray();
+    return res.json({
+      attachments: files.map((file) => ({
+        id: file._id.toString(),
+        name: safeFilename(file.metadata?.name || file.filename),
+        type: file.metadata?.contentType || "application/octet-stream",
+        size: file.length,
+        ownerUid: file.metadata?.ownerUid,
+        workerId: file.metadata?.workerId,
+        entryId: file.metadata?.entryId,
+        bossEmail: file.metadata?.bossEmail,
+        storageType: "backend",
+      })),
+    });
+  } catch (error) {
+    const status = Number.isInteger(error.status) ? error.status : 500;
+    console.error("Attachment list failed:", error.code || error.name);
+    return res.status(status).json({ error: { code: error.code || "attachment-list-failed" } });
+  }
+});
+
 app.get("/api/attachments/:id", requireAuthentication, async (req, res) => {
   let id;
   try {
@@ -228,10 +408,10 @@ app.get("/api/attachments/:id", requireAuthentication, async (req, res) => {
   }
 
   try {
-    const file = await database
-      .collection("completedWorkAttachments.files")
-      .findOne({ _id: id, "metadata.ownerUid": req.user.uid });
-    if (!file) return res.status(404).json({ error: { code: "attachment-not-found" } });
+    const file = await database.collection("completedWorkAttachments.files").findOne({ _id: id });
+    if (!file || !(await authorizeAttachment(req, file))) {
+      return res.status(404).json({ error: { code: "attachment-not-found" } });
+    }
 
     const filename = safeFilename(file.metadata?.name || file.filename);
     const asciiFilename = filename.replace(/["\\]/g, "_");
@@ -250,9 +430,10 @@ app.get("/api/attachments/:id", requireAuthentication, async (req, res) => {
     });
     return downloadStream.pipe(res);
   } catch (error) {
+    const status = Number.isInteger(error.status) ? error.status : 500;
     console.error("Attachment read failed:", error.code || error.name);
     if (!res.headersSent) {
-      return res.status(500).json({ error: { code: "attachment-read-failed" } });
+      return res.status(status).json({ error: { code: error.code || "attachment-read-failed" } });
     }
     return res.destroy();
   }
@@ -267,15 +448,18 @@ app.delete("/api/attachments/:id", requireAuthentication, async (req, res) => {
   }
 
   try {
-    const file = await database
-      .collection("completedWorkAttachments.files")
-      .findOne({ _id: id, "metadata.ownerUid": req.user.uid });
+    const file = await database.collection("completedWorkAttachments.files").findOne({ _id: id });
     if (!file) return res.status(404).json({ error: { code: "attachment-not-found" } });
+    const access = await authorizeAttachment(req, file);
+    if (!access || (access === "worker" && file.metadata?.ownerUid !== req.user.uid)) {
+      return res.status(404).json({ error: { code: "attachment-not-found" } });
+    }
     await attachmentBucket.delete(id);
     return res.sendStatus(204);
   } catch (error) {
+    const status = Number.isInteger(error.status) ? error.status : 500;
     console.error("Attachment delete failed:", error.code || error.name);
-    return res.status(500).json({ error: { code: "attachment-delete-failed" } });
+    return res.status(status).json({ error: { code: error.code || "attachment-delete-failed" } });
   }
 });
 
