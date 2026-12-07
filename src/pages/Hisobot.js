@@ -274,7 +274,7 @@ function Hisobot() {
   const [undoHistory, setUndoHistory] = useState([]);
   const undoHistoryRef = useRef([]);
   const [isUndoToastDismissed, setIsUndoToastDismissed] = useState(true);
-  const [selectedUndoHistoryId, setSelectedUndoHistoryId] = useState(null);
+  const [selectedUndoHistoryIds, setSelectedUndoHistoryIds] = useState([]);
   const [isUndoHistoryModalOpen, setIsUndoHistoryModalOpen] = useState(false);
   const [showUndoConfirm, setShowUndoConfirm] = useState(false);
   const [showPerformUndoConfirm, setShowPerformUndoConfirm] = useState(false);
@@ -1534,61 +1534,61 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setUndoEntries(nextEntries);
     setUndoState(snapshot);
     setIsUndoToastDismissed(false);
-    setSelectedUndoHistoryId(entry.id);
+    setSelectedUndoHistoryIds([entry.id]);
   };
 
   const handleUndoClick = () => {
     const latestEntry = undoHistoryRef.current[undoHistoryRef.current.length - 1];
     if (!latestEntry) return;
-    setSelectedUndoHistoryId(latestEntry.id);
+    setSelectedUndoHistoryIds([latestEntry.id]);
     setIsFilterModalOpen(false);
     setIsUndoHistoryModalOpen(true);
   };
 
+  const handleUndoRangeChange = (entryId, checked) => {
+    const entries = undoHistoryRef.current;
+    const entryIndex = entries.findIndex((entry) => entry.id === entryId);
+    if (entryIndex < 0) return;
+    const selectedEntries = checked
+      ? entries.slice(entryIndex)
+      : entries.slice(entryIndex + 1);
+    setSelectedUndoHistoryIds(selectedEntries.map((entry) => entry.id));
+  };
+
   const requestPerformUndo = () => {
-    if (!undoHistoryRef.current.some((entry) => entry.id === selectedUndoHistoryId)) return;
+    const entries = undoHistoryRef.current;
+    const selectedIndex = entries.findIndex((entry) => selectedUndoHistoryIds.includes(entry.id));
+    if (selectedIndex < 0) return;
+    const selectionIsContiguous = entries
+      .slice(selectedIndex)
+      .every((entry) => selectedUndoHistoryIds.includes(entry.id));
+    if (!selectionIsContiguous) return;
     setIsUndoHistoryModalOpen(false);
     setShowPerformUndoConfirm(true);
   };
 
   const confirmPerformUndo = () => {
     const entries = undoHistoryRef.current;
-    const selectedIndex = entries.findIndex((entry) => entry.id === selectedUndoHistoryId);
+    const selectedIndex = entries.findIndex((entry) => selectedUndoHistoryIds.includes(entry.id));
     if (selectedIndex < 0) return;
     const snapshot = entries[selectedIndex].snapshot;
+    setWorkers(snapshot.allWorkers || snapshot.workers);
+    if (snapshot.allWorkerObjects) setWorkerObjects(snapshot.allWorkerObjects);
     if (snapshot.workerObjectId === null) {
-      setWorkers(snapshot.workers);
-      if (snapshot.allWorkerObjects) setWorkerObjects(snapshot.allWorkerObjects);
       setTotalBalance(snapshot.totalBalance);
       setInitialBalance(snapshot.initialBalance);
       if (snapshot.contractAmount) setContractAmount(snapshot.contractAmount);
       if (snapshot.contracts) setContracts(snapshot.contracts);
       setBalanceTransactions(snapshot.balanceTransactions || []);
       setDeletedBalanceTransactions(snapshot.deletedBalanceTransactions || []);
-    } else {
-      if (snapshot.allWorkers) setWorkers(snapshot.allWorkers);
-      setWorkerObjects((currentObjects) =>
-        currentObjects.map((object) =>
-          object.id === snapshot.workerObjectId
-            ? {
-                ...object,
-                workers: snapshot.workers,
-                totalBalance: snapshot.totalBalance,
-                initialBalance: snapshot.initialBalance,
-                contractAmount: snapshot.contractAmount || { sum: 0, dollar: 0 },
-                contracts: snapshot.contracts || [],
-                balanceTransactions: snapshot.balanceTransactions || [],
-                deletedBalanceTransactions: snapshot.deletedBalanceTransactions || [],
-              }
-            : object,
-        ),
-      );
     }
     const remainingEntries = entries.slice(0, selectedIndex);
     setUndoEntries(remainingEntries);
     setUndoState(remainingEntries.length ? remainingEntries[remainingEntries.length - 1].snapshot : null);
     setIsUndoToastDismissed(remainingEntries.length === 0);
-    setSelectedUndoHistoryId(remainingEntries.length ? remainingEntries[remainingEntries.length - 1].id : null);
+    setSelectedUndoHistoryIds(
+      remainingEntries.length ? [remainingEntries[remainingEntries.length - 1].id] : [],
+    );
     setIsUndoHistoryModalOpen(false);
     setShowPerformUndoConfirm(false);
   };
@@ -1610,7 +1610,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setUndoEntries([]);
     setUndoState(null);
     setIsUndoToastDismissed(true);
-    setSelectedUndoHistoryId(null);
+    setSelectedUndoHistoryIds([]);
     setShowUndoConfirm(false);
   };
 
@@ -6010,21 +6010,20 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
             <div className="modal-header">
               <div>
                 <h2>{t("undo_history_title") || "Undo history"}</h2>
-                <p>{t("undo_history_description") || "Choose which saved state to restore."}</p>
+                <p>{t("undo_history_description") || "Select an action; it and all newer actions will be undone."}</p>
               </div>
               <button className="close-btn" onClick={() => setIsUndoHistoryModalOpen(false)}>✕</button>
             </div>
             <div className="modal-body undo-history-list">
               {[...undoHistory].reverse().map((entry) => (
                 <label
-                  className={`undo-history-entry ${selectedUndoHistoryId === entry.id ? "selected" : ""}`}
+                  className={`undo-history-entry ${selectedUndoHistoryIds.includes(entry.id) ? "selected" : ""}`}
                   key={entry.id}
                 >
                   <input
-                    type="radio"
-                    name="undo-history-entry"
-                    checked={selectedUndoHistoryId === entry.id}
-                    onChange={() => setSelectedUndoHistoryId(entry.id)}
+                    type="checkbox"
+                    checked={selectedUndoHistoryIds.includes(entry.id)}
+                    onChange={(event) => handleUndoRangeChange(entry.id, event.target.checked)}
                   />
                   <span>
                     <strong>{entry.label}</strong>
@@ -6042,9 +6041,9 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               <button
                 className="btn add"
                 onClick={requestPerformUndo}
-                disabled={!undoHistory.some((entry) => entry.id === selectedUndoHistoryId)}
+                disabled={selectedUndoHistoryIds.length === 0}
               >
-                {t("undo_restore_selected") || "Restore selected"}
+                {t("undo_restore_selected") || "Undo selected actions"}
               </button>
             </div>
           </div>
@@ -6084,7 +6083,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         >
           <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-message">
-              {t("undo_selected_confirm") || "Restore the selected saved state?"}
+              {t("undo_selected_confirm") || "Undo the selected action and all newer actions?"}
             </div>
             <div className="confirm-buttons">
               <button
