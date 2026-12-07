@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   getCompletedWorkAttachmentUrl,
@@ -59,13 +60,24 @@ export default function CompletedWorkMediaGallery({
   ownerUid,
   workerId,
   bossEmail,
+  compact = false,
 }) {
   const { t } = useTranslation();
   const [media, setMedia] = useState([]);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [lightboxItem, setLightboxItem] = useState(null);
   const attachments = Array.isArray(work?.attachments) ? work.attachments : EMPTY_ATTACHMENTS;
   const entryId = getWorkEntryId(work, workerId);
+
+  useEffect(() => {
+    if (!lightboxItem) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setLightboxItem(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [lightboxItem]);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,7 +85,16 @@ export default function CompletedWorkMediaGallery({
 
     setMedia([]);
     setErrorMessage("");
-    if (!work?.work || !ownerUid || workerId === undefined || workerId === null || !bossEmail) {
+    const localMedia = attachments.filter(isMediaAttachment);
+    const hasWorkIdentity = Boolean(work?.work || work?.date || localMedia.length > 0);
+    if (
+      !hasWorkIdentity ||
+      !ownerUid ||
+      workerId === undefined ||
+      workerId === null ||
+      !bossEmail ||
+      (!isAttachmentApiConfigured() && localMedia.length === 0)
+    ) {
       setLoading(false);
       return undefined;
     }
@@ -143,13 +164,19 @@ export default function CompletedWorkMediaGallery({
         if (objectUrl.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
       });
     };
-  }, [attachments, bossEmail, entryId, ownerUid, t, work?.work, workerId]);
+  }, [attachments, bossEmail, entryId, ownerUid, t, work?.date, work?.work, workerId]);
 
-  if (!work?.work || (!loading && !errorMessage && media.length === 0)) return null;
+  if ((!work?.work && !work?.date && media.length === 0) || (!loading && !errorMessage && media.length === 0)) {
+    return null;
+  }
 
   return (
-    <section className="completed-work-inline-media">
-      <h3>{t("completed_work_attachment_existing")}</h3>
+    <section
+      className={`completed-work-inline-media${compact ? " is-compact" : ""}`}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {!compact && <h3>{t("completed_work_attachment_existing")}</h3>}
       {loading && media.length === 0 && (
         <div className="completed-work-inline-media-loading" aria-hidden="true" />
       )}
@@ -171,7 +198,18 @@ export default function CompletedWorkMediaGallery({
                     {t("completed_work_attachment_load_failed")}
                   </p>
                 ) : type.startsWith("image/") ? (
-                  <img src={objectUrl} alt={name} loading="lazy" />
+                  <button
+                    type="button"
+                    className="worker-completed-work-media-open"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setLightboxItem({ name, objectUrl });
+                    }}
+                    title={name}
+                    aria-label={name}
+                  >
+                    <img src={objectUrl} alt={name} loading="lazy" />
+                  </button>
                 ) : (
                   <video src={objectUrl} controls preload="metadata" playsInline aria-label={name}>
                     {t("completed_work_attachment_preview_unsupported")}
@@ -183,6 +221,32 @@ export default function CompletedWorkMediaGallery({
           })}
         </div>
       )}
+      {lightboxItem &&
+        createPortal(
+          <div
+            className="completed-work-image-lightbox"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setLightboxItem(null);
+            }}
+          >
+            <div
+              className="completed-work-image-lightbox-content"
+              role="dialog"
+              aria-modal="true"
+            >
+              <button
+                type="button"
+                className="completed-work-image-lightbox-close"
+                onClick={() => setLightboxItem(null)}
+                aria-label={t("yopish")}
+              >
+                ×
+              </button>
+              <img src={lightboxItem.objectUrl} alt={lightboxItem.name} />
+            </div>
+          </div>,
+          document.body,
+        )}
     </section>
   );
 }

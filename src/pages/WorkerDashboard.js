@@ -1442,6 +1442,13 @@ const handleOpenDetail = (appearance = null) => {
                       <small>{item.date}</small>
                     </div>
                   )}
+                  <CompletedWorkMediaGallery
+                    work={item}
+                    ownerUid={auth.currentUser?.uid}
+                    workerId={String(getStoredWorkerId())}
+                    bossEmail={localStorage.getItem("bossEmail")?.toLowerCase() || ""}
+                    compact
+                  />
                 </div>
               ));
             })()}
