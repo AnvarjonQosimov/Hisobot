@@ -621,6 +621,7 @@
   "completed_work_attachment_local_storage_unavailable": "This browser does not support local file storage. Use a modern browser.",
   "completed_work_attachment_local_storage_failed": "Could not save the file in this browser. Check available storage and try again.",
   "completed_work_attachment_backend_failed": "Could not save the file on the server. Check your connection and API settings.",
+  "completed_work_attachment_load_failed": "Could not load the attached media. Check your connection and try again.",
   "completed_work_attachment_preview_unsupported": "Your browser cannot preview this file format.",
   "completed_work_attachment_download": "Download file",
   "completed_work_attachment_entry_missing": "The completed work entry could not be found."

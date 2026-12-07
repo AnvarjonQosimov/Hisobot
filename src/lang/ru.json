@@ -621,6 +621,7 @@
   "completed_work_attachment_local_storage_unavailable": "Этот браузер не поддерживает локальное сохранение файлов. Используйте современный браузер.",
   "completed_work_attachment_local_storage_failed": "Не удалось сохранить файл в браузере. Проверьте доступное место и повторите попытку.",
   "completed_work_attachment_backend_failed": "Не удалось сохранить файл на сервере. Проверьте подключение и настройки API.",
+  "completed_work_attachment_load_failed": "Не удалось загрузить вложенные медиафайлы. Проверьте подключение и повторите попытку.",
   "completed_work_attachment_preview_unsupported": "Предпросмотр этого формата не поддерживается браузером.",
   "completed_work_attachment_download": "Скачать файл",
   "completed_work_attachment_entry_missing": "Запись о выполненной работе не найдена."

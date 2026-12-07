@@ -627,6 +627,7 @@
   "completed_work_attachment_local_storage_unavailable": "Bu brauzer fayllarni mahalliy saqlashni qo'llamaydi. Zamonaviy brauzerdan foydalaning.",
   "completed_work_attachment_local_storage_failed": "Faylni brauzerda saqlab bo'lmadi. Bo'sh joyni tekshirib, qayta urinib ko'ring.",
   "completed_work_attachment_backend_failed": "Faylni serverda saqlab bo'lmadi. Internet ulanishi va API sozlamalarini tekshiring.",
+  "completed_work_attachment_load_failed": "Biriktirilgan media fayllarni yuklab bo'lmadi. Ulanishni tekshiring va qayta urinib ko'ring.",
   "completed_work_attachment_preview_unsupported": "Brauzer bu fayl formatini oldindan ko'rsata olmaydi.",
   "completed_work_attachment_download": "Faylni yuklab olish",
   "completed_work_attachment_entry_missing": "Bajarilgan ish yozuvi topilmadi."

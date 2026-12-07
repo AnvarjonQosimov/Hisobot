@@ -6,6 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { HiMenu, HiX } from "react-icons/hi";
 import ProjectReport from "./ProjectReport";
 import BranchReport from "../components/BranchReport";
+import CompletedWorkMediaGallery from "../components/CompletedWorkMediaGallery";
 import NewProject from "../images/new-project.png";
 import { db, auth } from "../Firebase/Firebase";
 import {
@@ -6605,6 +6606,36 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 </div>
               </div>
 
+              {(() => {
+                const currentWorkItems = getWorkerObjectWorkHistory(
+                  selectedWorker.id,
+                  activeWorkerObjectId,
+                ).filter((item) => item.isCurrent);
+                const displayedCurrentWork =
+                  selectedWorker.currentWork || currentWorkItems[0]?.work;
+                const detailMediaWork =
+                  currentWorkItems.find((item) => item.work === displayedCurrentWork) ||
+                  (activeWorkerObjectId === null && displayedCurrentWork
+                    ? {
+                        id: getCurrentWorkEntryId(
+                          selectedWorker.id,
+                          null,
+                          displayedCurrentWork,
+                          selectedWorker.currentWorkEntryId,
+                        ),
+                        work: displayedCurrentWork,
+                        isCurrent: true,
+                      }
+                    : null);
+                return (
+                  <CompletedWorkMediaGallery
+                    work={detailMediaWork}
+                    ownerUid={auth.currentUser?.uid}
+                    workerId={selectedWorker.id}
+                    bossEmail={username}
+                  />
+                );
+              })()}
 
               <div className="aboutBottom">
                 <h3>{t("loyiha_tarixi")}</h3>

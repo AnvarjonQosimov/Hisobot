@@ -10,6 +10,7 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "../Firebase/Firebase";
 import { mergeBossSectionSnapshot } from "./assistantSnapshots";
+import { getCompletedWorkEntryId } from "../utils/completedWorkAttachments";
 
 export const getWorkerDataId = (bossEmail, workerId) =>
   encodeURIComponent(`${bossEmail.toLowerCase()}:${String(workerId)}`);
@@ -351,6 +352,7 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
         currencyAlreadyReceived: worker.currencyAlreadyReceived || "dollar",
         dateAlreadyReceived: worker.dateAlreadyReceived || "",
         currentWork: worker.currentWork || "",
+        currentWorkEntryId: worker.currentWorkEntryId || "",
         workPercent: worker.workPercent || "",
         givenThisMonthAmount: worker.givenThisMonthAmount || "",
         givenThisMonthPercent: worker.givenThisMonthPercent || "",
@@ -380,6 +382,14 @@ const syncBossWorkerData = async (user, ownerEmail, workers, workerObjects) => {
           })),
         ...(worker.currentWork
           ? [{
+              id:
+                worker.currentWorkEntryId ||
+                getCompletedWorkEntryId(workerId, {
+                  work: worker.currentWork,
+                  objectName: `current:${String(workerObject.id)}`,
+                  percent: "",
+                }),
+              workerObjectId: String(workerObject.id),
               work: worker.currentWork,
               percent: worker.workPercent || "0%",
               objectName: workerObject.name,

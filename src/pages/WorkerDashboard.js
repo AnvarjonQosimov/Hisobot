@@ -11,6 +11,7 @@ import { signOut } from "firebase/auth";
 import Loading from "../components/Loading";
 import { getWorkerDataId } from "../auth/firestoreOwnership";
 import AttendanceCamera from "../components/AttendanceCamera";
+import CompletedWorkMediaGallery from "../components/CompletedWorkMediaGallery";
 import { getAttendanceDateParts, getAttendanceDay, getAttendanceRecordId } from "../utils/attendance";
 import {
   deleteCompletedWorkAttachment,
@@ -1119,6 +1120,33 @@ const handleOpenDetail = (appearance = null) => {
             h.type === "archived" ||
             (parseFloat(h.amount) > 0 && h.type !== "project_completed"),
         );
+        const detailCurrentWorkItems = (Array.isArray(worker.objectWorkHistory)
+          ? worker.objectWorkHistory
+          : []
+        ).filter((item) => item.isCurrent);
+        const detailCurrentWorkItem = detailCurrentWorkItems.find(
+          (item) =>
+            item.work === activeDetail.currentWork &&
+            (!selectedAppearance ||
+              String(item.workerObjectId ?? "") === String(selectedAppearance.objectId ?? "") ||
+              (!item.workerObjectId && item.objectName === selectedAppearance.objectName)),
+        );
+        const detailMediaWork =
+          detailCurrentWorkItem ||
+          (activeDetail.currentWork
+            ? {
+                id:
+                  selectedAppearance?.currentWorkEntryId ||
+                  getCompletedWorkEntryId(String(getStoredWorkerId()), {
+                    work: activeDetail.currentWork,
+                    objectName: `current:${String(selectedAppearance?.objectId ?? "root")}`,
+                    percent: "",
+                  }),
+                work: activeDetail.currentWork,
+                isCurrent: true,
+                workerObjectId: selectedAppearance?.objectId ?? null,
+              }
+            : null);
 
         return (
   <div
@@ -1266,6 +1294,12 @@ const handleOpenDetail = (appearance = null) => {
           </div>
         </div>
 
+        <CompletedWorkMediaGallery
+          work={detailMediaWork}
+          ownerUid={auth.currentUser?.uid}
+          workerId={String(getStoredWorkerId())}
+          bossEmail={localStorage.getItem("bossEmail")?.toLowerCase() || ""}
+        />
 
         {/* СТАТУС ОПЛАТЫ */}
         <div
