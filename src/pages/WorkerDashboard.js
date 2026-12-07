@@ -137,9 +137,17 @@ const openWorkerCompletedWork = (item, mode = "view") => {
         serverAttachments.forEach((attachment) => {
           attachmentsById.set(attachment.id, attachment);
         });
-        const attachmentsWithoutIds = currentWork.attachments.filter(
-          (attachment) => !attachment?.id,
-        );
+        const attachmentsWithoutIds = currentWork.attachments.filter((attachment) => {
+          if (attachment?.id) return false;
+          const localId =
+            typeof attachment === "string" ? attachment : attachment?.localId;
+          if (!localId || /^https?:\/\//i.test(localId)) return true;
+          const ownerSeparator = localId.indexOf(":");
+          return (
+            ownerSeparator < 1 ||
+            localId.slice(0, ownerSeparator) === context.ownerUid
+          );
+        });
         return {
           ...currentWork,
           attachments: [...attachmentsWithoutIds, ...attachmentsById.values()],

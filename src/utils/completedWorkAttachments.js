@@ -42,18 +42,13 @@ export const getCompletedWorkEntryId = (workerId, item) => {
     return String(item.id);
   }
 
-  const identity = JSON.stringify([
+  const identity = [
     workerId,
     item?.date || "",
     item?.work || "",
     item?.objectName || "",
     item?.percent || "",
-    item?.type || "",
-    item?.amount || "",
-    item?.received || "",
-    item?.currency || "",
-    item?.receivedCurrency || "",
-  ]);
+  ].join("|");
   let firstHash = 2166136261;
   let secondHash = 5381;
   for (let index = 0; index < identity.length; index += 1) {
@@ -233,11 +228,7 @@ export const getCompletedWorkAttachmentFile = async (localId, ownerUid) => {
   });
 };
 
-export const getCompletedWorkAttachmentUrl = async (
-  attachment,
-  ownerUid,
-  accessContext = {},
-) => {
+export const getCompletedWorkAttachmentUrl = async (attachment, ownerUid) => {
   if (typeof attachment === "string" && /^https?:\/\//i.test(attachment)) {
     return attachment;
   }
@@ -254,9 +245,10 @@ export const getCompletedWorkAttachmentUrl = async (
         "Sign in to open this attachment.",
       );
     }
+    const apiBaseUrl = getApiBaseUrl();
     const token = await getAuthToken(ownerUid);
     const response = await fetch(
-      createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, accessContext),
+      createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, arguments[2]),
       { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!response.ok) throw await getResponseError(response);
@@ -279,6 +271,7 @@ export const deleteCompletedWorkAttachment = async (
         "Sign in to remove this attachment.",
       );
     }
+    const apiBaseUrl = getApiBaseUrl();
     const token = await getAuthToken(ownerUid);
     const response = await fetch(
       createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, accessContext),

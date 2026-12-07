@@ -106,6 +106,7 @@ const verifyFirebaseIdToken = async (token, projectId) => {
   return {
     uid: claims.sub,
     email: typeof claims.email === "string" ? claims.email : "",
+    emailVerified: claims.email_verified === true,
   };
 };
 

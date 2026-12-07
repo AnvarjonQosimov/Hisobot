@@ -44,6 +44,7 @@ test("accepts a signed Firebase token for the configured project", async (contex
   assert.deepEqual(await verifyFirebaseIdToken(token, "test-project"), {
     uid: "worker-123",
     email: "worker@example.com",
+    emailVerified: true,
   });
 });
 

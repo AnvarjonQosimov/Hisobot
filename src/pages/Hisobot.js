@@ -40,6 +40,47 @@ import {
 } from "../auth/assistantRecords";
 import { downloadReportExcel } from "../utils/exportReportExcel";
 
+const getProjectHistoryKey = (item, fallbackObjectName = "") =>
+  item.id !== undefined && item.id !== null
+    ? `id:${String(item.id)}`
+    : JSON.stringify([
+        item.type,
+        item.date,
+        item.work,
+        item.percent,
+        item.amount,
+        item.received,
+        item.currency,
+        item.receivedCurrency,
+        item.objectName || fallbackObjectName,
+      ]);
+
+const createCurrentWorkEntryId = (workerId, objectId) =>
+  `current-${String(objectId ?? "root")}-${String(workerId)}-${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+
+const getCurrentWorkEntryId = (workerId, objectId, work, currentWorkEntryId) =>
+  currentWorkEntryId ||
+  getCompletedWorkEntryId(workerId, {
+    work,
+    objectName: `current:${String(objectId ?? "root")}`,
+    percent: "",
+  });
+
+const getNextCurrentWorkEntryId = (worker, workerId, objectId, nextWork) => {
+  if (!nextWork) return "";
+  if (nextWork === worker?.currentWork) {
+    return getCurrentWorkEntryId(
+      workerId,
+      objectId,
+      nextWork,
+      worker.currentWorkEntryId,
+    );
+  }
+  return createCurrentWorkEntryId(workerId, objectId);
+};
+
 const getStoredAssistantSections = () => {
   try {
     const sections = JSON.parse(localStorage.getItem("assistantSections") || "[]");
@@ -50,12 +91,46 @@ const getStoredAssistantSections = () => {
   }
 };
 
+const isMatchingProjectWorkStats = (worker, item) => {
+  if (
+    !worker ||
+    !item ||
+    (item.type !== "project_completed" && item.type !== "archived")
+  ) {
+    return false;
+  }
+  const normalize = (value) => String(value || "").trim().toLowerCase();
+  const normalizePercent = (value) => normalize(value).replace(/\s/g, "").replace(/%$/, "");
+  return (
+    Boolean(normalize(item.work)) &&
+    normalize(worker.prevWork) === normalize(item.work) &&
+    normalizePercent(worker.prevWorkPercent) === normalizePercent(item.percent)
+  );
+};
+
 const createWorkerObjectCopy = (worker) => ({
   ...worker,
   history: Array.isArray(worker.history)
     ? worker.history.map((item) => ({ ...item }))
     : [],
 });
+
+const workerRestoreIdentityFields = new Set([
+  "id",
+  "workerName",
+  "workerCode",
+  "createdAt",
+  "history",
+  "sourceObjectId",
+  "assistantRecordId",
+  "createdByEmail",
+  "includeInAllWorkers",
+]);
+
+const createWorkerWorkRestoreData = (worker) =>
+  Object.fromEntries(
+    Object.entries(worker).filter(([key]) => !workerRestoreIdentityFields.has(key)),
+  );
 
 const createNewWorkerObjectCopy = (worker) => ({
   ...worker,
@@ -198,6 +273,7 @@ function Hisobot() {
   const [undoState, setUndoState] = useState(null);
   const [undoHistory, setUndoHistory] = useState([]);
   const undoHistoryRef = useRef([]);
+  const [isUndoToastDismissed, setIsUndoToastDismissed] = useState(true);
   const [selectedUndoHistoryId, setSelectedUndoHistoryId] = useState(null);
   const [isUndoHistoryModalOpen, setIsUndoHistoryModalOpen] = useState(false);
   const [showUndoConfirm, setShowUndoConfirm] = useState(false);
@@ -544,16 +620,7 @@ function Hisobot() {
       const rootHistoryKeys = new Set(
         (rootWorker?.history || [])
           .filter((item) => item.type === "project_completed" || item.type === "archived")
-          .map((item) => JSON.stringify([
-            item.type,
-            item.date,
-            item.work,
-            item.percent,
-            item.amount,
-            item.received,
-            item.currency,
-            item.receivedCurrency,
-          ])),
+          .map((item) => getProjectHistoryKey(item)),
       );
       const history = (Array.isArray(objectWorker.history) ? objectWorker.history : [])
         .map((item, historyIndex) => ({ ...item, historyIndex }))
@@ -561,16 +628,8 @@ function Hisobot() {
           (item) =>
             (item.type === "project_completed" || item.type === "archived") &&
             (item.objectName ||
-              !rootHistoryKeys.has(JSON.stringify([
-                item.type,
-                item.date,
-                item.work,
-                item.percent,
-                item.amount,
-                item.received,
-                item.currency,
-                item.receivedCurrency,
-              ]))),
+              (item.workerObjectId !== undefined && item.workerObjectId !== null) ||
+              !rootHistoryKeys.has(getProjectHistoryKey(item, workerObject.name))),
         )
         .map((item) => ({
           ...item,
@@ -582,6 +641,12 @@ function Hisobot() {
       return [
         ...history,
         {
+          id: getCurrentWorkEntryId(
+            workerId,
+            workerObject.id,
+            objectWorker.currentWork,
+            objectWorker.currentWorkEntryId,
+          ),
           work: objectWorker.currentWork,
           percent: objectWorker.workPercent || "0%",
           objectName: workerObject.name,
@@ -1468,6 +1533,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     }
     setUndoEntries(nextEntries);
     setUndoState(snapshot);
+    setIsUndoToastDismissed(false);
     setSelectedUndoHistoryId(entry.id);
   };
 
@@ -1521,6 +1587,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     const remainingEntries = entries.slice(0, selectedIndex);
     setUndoEntries(remainingEntries);
     setUndoState(remainingEntries.length ? remainingEntries[remainingEntries.length - 1].snapshot : null);
+    setIsUndoToastDismissed(remainingEntries.length === 0);
     setSelectedUndoHistoryId(remainingEntries.length ? remainingEntries[remainingEntries.length - 1].id : null);
     setIsUndoHistoryModalOpen(false);
     setShowPerformUndoConfirm(false);
@@ -1528,6 +1595,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
   const handleDismissUndoClick = () => {
     setShowUndoConfirm(true);
+  };
+
+  const handleDismissUndoToast = () => {
+    setIsUndoToastDismissed(true);
   };
 
   const confirmDismissUndo = () => {
@@ -1538,6 +1609,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     });
     setUndoEntries([]);
     setUndoState(null);
+    setIsUndoToastDismissed(true);
     setSelectedUndoHistoryId(null);
     setShowUndoConfirm(false);
   };
@@ -1810,6 +1882,12 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           currencyAlreadyReceived,
           dateAlreadyReceived,
           currentWork: finalWork,
+          currentWorkEntryId: getNextCurrentWorkEntryId(
+            currentWorker,
+            currentWorker.id,
+            activeWorkerObjectId,
+            finalWork,
+          ),
           workPercent: finalPercent,
           prevWork: finalPrevWork,
           prevWorkPercent: finalPrevPercent,
@@ -1834,8 +1912,9 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       return;
     }
     if (isAssistant) {
+      const assistantWorkerId = Date.now();
       const assistantWorker = {
-        id: Date.now(),
+        id: assistantWorkerId,
         workerName,
         amountToReceive: normalizedAmountToReceive,
         currencyToReceive,
@@ -1844,6 +1923,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         currencyAlreadyReceived,
         dateAlreadyReceived,
         currentWork: finalWork,
+        currentWorkEntryId:
+          activeWorkerObjectId !== null && finalWork
+            ? createCurrentWorkEntryId(assistantWorkerId, activeWorkerObjectId)
+            : "",
         workPercent: finalPercent,
         prevWork: finalPrevWork,
         prevWorkPercent: finalPrevPercent,
@@ -1903,6 +1986,12 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
           currencyAlreadyReceived,
           dateAlreadyReceived,
           currentWork: finalWork,
+          currentWorkEntryId: getNextCurrentWorkEntryId(
+            currentWorker,
+            editingWorkerId,
+            activeWorkerObjectId,
+            finalWork,
+          ),
           workPercent: finalPercent,
           prevWork: finalPrevWork,
           prevWorkPercent: finalPrevPercent,
@@ -1969,6 +2058,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         currencyAlreadyReceived,
         dateAlreadyReceived,
         currentWork: finalWork,
+        currentWorkEntryId:
+          activeWorkerObjectId !== null && finalWork
+            ? createCurrentWorkEntryId(newWorkerId, activeWorkerObjectId)
+            : "",
         workPercent: finalPercent,
         prevWork: finalPrevWork,
         prevWorkPercent: finalPrevPercent,
@@ -2011,13 +2104,25 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       const archiveItem = {
         date: new Date().toISOString().split('T')[0],
         amount: w.amountToReceive,
+        amountToReceive: w.amountToReceive,
         currency: w.currencyToReceive,
+        currencyToReceive: w.currencyToReceive,
+        dateToGive: w.dateToGive || "",
         received: w.amountAlreadyReceived,
         receivedCurrency: w.currencyAlreadyReceived,
         work: w.currentWork,
         percent: w.workPercent,
         objectName: workerObjects.find((object) => object.id === activeWorkerObjectId)?.name || "",
         workerObjectId: activeWorkerObjectId,
+        ...(w.currentWork && {
+          id: getCurrentWorkEntryId(
+            w.id,
+            activeWorkerObjectId,
+            w.currentWork,
+            w.currentWorkEntryId,
+          ),
+        }),
+        restoreData: createWorkerWorkRestoreData(w),
         type: "project_completed"
       };
 
@@ -2027,6 +2132,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         amountToReceive: "0",
         amountAlreadyReceived: "0",
         currentWork: "",
+        currentWorkEntryId: "",
         workPercent: "",
         isPaid: false
       };
@@ -2034,8 +2140,8 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     setNewProjectConfirmId(null);
   };
 
-  const handleDeleteHistoryProject = (workerId, index, objectId = null) => {
-    setDeleteHistoryData({ workerId, index, objectId });
+  const handleDeleteHistoryProject = (workerId, index, objectId = null, item = null) => {
+    setDeleteHistoryData({ workerId, index, objectId, item });
   };
 
   const handleEditWorkerClick = (worker) => {
@@ -2221,52 +2327,186 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     }
   };
 
-  const confirmDeleteHistory = () => {
-    if (deleteHistoryData) {
-      saveForUndo({}, t("o'chirish") || "Delete history");
-      const { workerId, index, objectId } = deleteHistoryData;
+  const confirmDeleteHistory = (restoreToCurrentWork = false) => {
+    if (!deleteHistoryData) return;
+    saveForUndo({}, t("o'chirish") || "Delete history");
+    const { workerId, index, objectId, item: requestedItem } = deleteHistoryData;
+    const updateWorkerAfterHistoryDelete = (worker) => {
+      if (String(worker.id) !== String(workerId)) return worker;
+      const originalHistory = Array.isArray(worker.history) ? worker.history : [];
+      if (!Number.isInteger(index) || index < 0 || index >= originalHistory.length) return worker;
 
-      if (objectId) {
-        setWorkerObjects((currentObjects) =>
-          currentObjects.map((object) => {
-            if (String(object.id) !== String(objectId)) return object;
-            const workers = Array.isArray(object.workers) ? object.workers : [];
-            return {
-              ...object,
-              workers: workers.map((worker) => {
-                if (String(worker.id) !== String(workerId)) return worker;
-                const history = Array.isArray(worker.history) ? [...worker.history] : [];
-                if (Number.isInteger(index) && index >= 0 && index < history.length) {
-                  history.splice(index, 1);
-                }
-                return { ...worker, history };
-              }),
-            };
-          }),
-        );
-      } else {
-        updateCurrentWorkers(
-          currentWorkers.map((w) => {
-            if (w.id === workerId) {
-              const newHistory = [...(w.history || [])];
-              newHistory.splice(index, 1);
-              return { ...w, history: newHistory };
-            }
-            return w;
-          }),
-        );
-
-        if (selectedWorker && selectedWorker.id === workerId) {
-          setSelectedWorker((prev) => {
-            const newHistory = [...(prev.history || [])];
-            newHistory.splice(index, 1);
-            return { ...prev, history: newHistory };
-          });
+      const deletedItem = originalHistory[index] || requestedItem;
+      if (!deletedItem) return worker;
+      const restoreData =
+        deletedItem.restoreData &&
+        typeof deletedItem.restoreData === "object" &&
+        !Array.isArray(deletedItem.restoreData)
+          ? deletedItem.restoreData
+          : null;
+      const hasLinkedHistoryIds =
+        Array.isArray(deletedItem.relatedHistoryEntryIds) &&
+        deletedItem.relatedHistoryEntryIds.length > 0;
+      const relatedSalaryEntry = restoreToCurrentWork && !hasLinkedHistoryIds
+        ? originalHistory.slice(index + 1).find((entry) => {
+            if (entry.type !== "monthly_salary") return false;
+            const sameWork =
+              String(entry.work || "").trim().toLowerCase() ===
+              String(deletedItem.work || "").trim().toLowerCase();
+            const sameObject =
+              !entry.objectName ||
+              !deletedItem.objectName ||
+              String(entry.objectName) === String(deletedItem.objectName);
+            const samePercent =
+              !entry.percent ||
+              !deletedItem.percent ||
+              String(entry.percent).replace(/\s/g, "").replace(/%$/, "") ===
+                String(deletedItem.percent).replace(/\s/g, "").replace(/%$/, "");
+            return sameWork && sameObject && samePercent;
+          })
+        : null;
+      const relatedHistoryEntryIds = new Set(
+        (restoreToCurrentWork && Array.isArray(deletedItem.relatedHistoryEntryIds)
+          ? deletedItem.relatedHistoryEntryIds
+          : []
+        ).map(String),
+      );
+      const history = originalHistory.filter((entry, historyIndex) => {
+        if (historyIndex === index) return false;
+        if (
+          restoreToCurrentWork &&
+          relatedHistoryEntryIds.has(String(entry.id))
+        ) {
+          return false;
         }
+        return !relatedSalaryEntry || entry !== relatedSalaryEntry;
+      });
+      const matchesStats = isMatchingProjectWorkStats(worker, deletedItem);
+      if (!matchesStats && !(restoreToCurrentWork && restoreData)) {
+        return { ...worker, history };
       }
 
-      setDeleteHistoryData(null);
+      if (restoreToCurrentWork) {
+        const isLegacyMonthArchive =
+          !Object.prototype.hasOwnProperty.call(deletedItem, "workerObjectId") &&
+          deletedItem.received !== undefined &&
+          parseAmount(deletedItem.amount) === parseAmount(deletedItem.received);
+        const archivedDueAmount =
+          deletedItem.amountToReceive ??
+          relatedSalaryEntry?.totalAmount ??
+          (isLegacyMonthArchive
+            ? worker.amountAlreadyReceived ?? deletedItem.amount
+            : deletedItem.amount ?? worker.amountToReceive);
+        const fallbackRestoreData = {
+          currentWork: deletedItem.work,
+          currentWorkEntryId:
+            deletedItem.id || getCompletedWorkEntryId(workerId, deletedItem),
+          workPercent: deletedItem.percent || "",
+          amountToReceive: archivedDueAmount,
+          currencyToReceive:
+            deletedItem.currencyToReceive ||
+            relatedSalaryEntry?.currency ||
+            (isLegacyMonthArchive ? worker.currencyAlreadyReceived : deletedItem.currency) ||
+            worker.currencyToReceive,
+          dateToGive:
+            deletedItem.dateToGive ||
+            relatedSalaryEntry?.date ||
+            worker.dateToGive ||
+            "",
+          amountAlreadyReceived:
+            worker.amountAlreadyReceived ?? deletedItem.received ?? "0",
+          currencyAlreadyReceived:
+            worker.currencyAlreadyReceived || deletedItem.receivedCurrency || "",
+          dateAlreadyReceived:
+            worker.dateAlreadyReceived ||
+            deletedItem.receivedDate ||
+            deletedItem.date ||
+            "",
+          givenThisMonthAmount:
+            deletedItem.givenThisMonthAmount ??
+            relatedSalaryEntry?.givenAmount ??
+            worker.givenThisMonthAmount ??
+            "",
+          givenThisMonthPercent:
+            deletedItem.givenThisMonthPercent ??
+            relatedSalaryEntry?.givenPercent ??
+            worker.givenThisMonthPercent ??
+            "",
+          contractId: deletedItem.contractId ?? worker.contractId ?? "",
+          contractName:
+            deletedItem.contractName ||
+            relatedSalaryEntry?.contractName ||
+            worker.contractName ||
+            "",
+          isPaid:
+            deletedItem.isPaid ??
+            (relatedSalaryEntry ? false : worker.isPaid),
+          prevWork: "",
+          prevWorkPercent: "",
+        };
+        const restoredWorkData = restoreData
+          ? {
+              ...restoreData,
+              currentWorkEntryId:
+                restoreData.currentWorkEntryId ||
+                deletedItem.id ||
+                getCompletedWorkEntryId(workerId, deletedItem),
+            }
+          : fallbackRestoreData;
+        return {
+          ...worker,
+          ...restoredWorkData,
+          history,
+        };
+      }
+
+      return {
+        ...worker,
+        history,
+        prevWork: "",
+        prevWorkPercent: "",
+        amountAlreadyReceived: "0",
+        dateAlreadyReceived: "",
+      };
+    };
+
+    if (objectId !== null && objectId !== undefined) {
+      setWorkerObjects((currentObjects) =>
+        currentObjects.map((object) =>
+          String(object.id) === String(objectId)
+            ? {
+                ...object,
+                workers: (Array.isArray(object.workers) ? object.workers : []).map(
+                  updateWorkerAfterHistoryDelete,
+                ),
+              }
+            : object,
+        ),
+      );
+      setWorkers((currentWorkers) =>
+        currentWorkers.map((worker) =>
+          String(worker.sourceObjectId) === String(objectId)
+            ? updateWorkerAfterHistoryDelete(worker)
+            : worker,
+        ),
+      );
+      setSelectedWorker((worker) =>
+        worker && String(worker.id) === String(workerId)
+          ? updateWorkerAfterHistoryDelete(worker)
+          : worker,
+      );
+    } else {
+      updateCurrentWorkers((currentWorkers) =>
+        currentWorkers.map(updateWorkerAfterHistoryDelete),
+      );
+      setSelectedWorker((worker) =>
+        worker && String(worker.id) === String(workerId)
+          ? updateWorkerAfterHistoryDelete(worker)
+          : worker,
+      );
     }
+
+    setDeleteHistoryData(null);
   };
 
   const handleEditHistorySave = () => {
@@ -2307,6 +2547,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
       id: entryId,
       date: item.date || "",
       work: item.work || "",
+      isCurrent: Boolean(item.isCurrent),
       attachments: Array.isArray(item.attachments) ? item.attachments : [],
     });
     setSelectedCompletedWorkFiles([]);
@@ -2445,13 +2686,24 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     const targetWorker = targetWorkers.find(
       (worker) => String(worker.id) === String(selectedCompletedWork.workerId),
     );
-    if (!targetWorker?.history?.[selectedCompletedWork.historyIndex]) {
+    const currentWorkIsAvailable =
+      selectedCompletedWork.isCurrent &&
+      targetWorker?.currentWork === selectedCompletedWork.work &&
+      (!targetWorker.currentWorkEntryId ||
+        String(targetWorker.currentWorkEntryId) === String(selectedCompletedWork.id));
+    if (
+      (selectedCompletedWork.isCurrent && !currentWorkIsAvailable) ||
+      (!selectedCompletedWork.isCurrent &&
+        !targetWorker?.history?.[selectedCompletedWork.historyIndex])
+    ) {
       window.alert(t("completed_work_attachment_entry_missing"));
       return;
     }
 
-    const currentEntry = targetWorker.history[selectedCompletedWork.historyIndex];
-    const entryId = currentEntry.id || selectedCompletedWork.id;
+    const currentEntry = selectedCompletedWork.isCurrent
+      ? null
+      : targetWorker.history[selectedCompletedWork.historyIndex];
+    const entryId = currentEntry?.id || selectedCompletedWork.id;
     const uploadedAttachments = [];
     setIsUploadingCompletedWorkFiles(true);
     setCompletedWorkUploadProgress(0);
@@ -2483,6 +2735,10 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
 
       const updateWorkerHistory = (worker) => {
         if (String(worker.id) !== String(selectedCompletedWork.workerId)) return worker;
+        if (selectedCompletedWork.isCurrent) {
+          if (worker.currentWork !== selectedCompletedWork.work) return worker;
+          return { ...worker, currentWorkEntryId: entryId };
+        }
         const history = Array.isArray(worker.history) ? [...worker.history] : [];
         const historyItem = history[selectedCompletedWork.historyIndex];
         if (!historyItem) return worker;
@@ -2958,10 +3214,22 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         totalDue > 0 && givenAmt > 0
           ? Math.round((givenAmt / totalDue) * 10000) / 100
           : parseFloat(String(w.givenThisMonthPercent || "").replace("%", "")) || 0;
+      const salaryHistoryEntryId =
+        !w.isPaid && unpaidAmt > 0
+          ? `ms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+          : null;
 
       const projectItem = {
         amount: w.amountAlreadyReceived || "0",
         currency: w.currencyAlreadyReceived || "sum",
+        amountToReceive: w.amountToReceive || "0",
+        currencyToReceive: w.currencyToReceive || "dollar",
+        dateToGive: w.dateToGive || "",
+        givenThisMonthAmount: w.givenThisMonthAmount || "0",
+        givenThisMonthPercent: w.givenThisMonthPercent || "0%",
+        contractId: w.contractId || "",
+        contractName: w.contractName || "",
+        isPaid: Boolean(w.isPaid),
         date: w.dateAlreadyReceived || todayStr,
         type: "project_completed", // Standard type for history list in detail modal
         work: w.currentWork || t("yo'q"),
@@ -2969,12 +3237,24 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         objectName,
         received: w.amountAlreadyReceived || "0",
         receivedCurrency: w.currencyAlreadyReceived || "sum",
+        ...(w.currentWork && {
+          id: getCurrentWorkEntryId(
+            w.id,
+            activeWorkerObjectId,
+            w.currentWork,
+            w.currentWorkEntryId,
+          ),
+        }),
+        restoreData: createWorkerWorkRestoreData(w),
+        ...(salaryHistoryEntryId && {
+          relatedHistoryEntryIds: [salaryHistoryEntryId],
+        }),
       };
 
       const nextHistory = [...(w.history || []), projectItem];
-      if (!w.isPaid && unpaidAmt > 0) {
+      if (salaryHistoryEntryId) {
         nextHistory.push({
-          id: `ms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          id: salaryHistoryEntryId,
           type: "monthly_salary",
           isPaid: false,
           amount: normalizeAmountString(String(Math.round(unpaidAmt * 100) / 100)),
@@ -3011,6 +3291,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         prevWork: w.currentWork,
         prevWorkPercent: w.workPercent,
         currentWork: "",
+        currentWorkEntryId: "",
         workPercent: "",
         isPaid: false,
       };
@@ -3619,6 +3900,22 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
     && Boolean(username)
     && auth.currentUser?.email?.toLowerCase() === username;
 
+  const canRestoreDeletedHistoryStats = (() => {
+    if (!deleteHistoryData?.item) return false;
+    const sourceWorker =
+      deleteHistoryData.objectId !== null && deleteHistoryData.objectId !== undefined
+        ? workerObjects
+            .find((object) => String(object.id) === String(deleteHistoryData.objectId))
+            ?.workers?.find((worker) => String(worker.id) === String(deleteHistoryData.workerId))
+        : currentWorkers.find((worker) => String(worker.id) === String(deleteHistoryData.workerId));
+    const item = deleteHistoryData.item;
+    const hasRestoreData =
+      item.restoreData &&
+      typeof item.restoreData === "object" &&
+      !Array.isArray(item.restoreData);
+    return hasRestoreData || isMatchingProjectWorkStats(sourceWorker, item);
+  })();
+
   return (
     <div className={`Hisobot ${isAssistant ? "assistant-role" : ""}`}>
       {hasBossAccess ? ( <> {/* Left sidebar open button */}
@@ -4125,7 +4422,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
               </button>
             </div> */}
 
-            {undoState && (
+            {undoState && !isUndoToastDismissed && (
               <div className="undo-group desktop-undo-group">
                 <button
                   className="undo-btn icon-only"
@@ -4136,8 +4433,8 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 </button>
                 <button
                   className="undo-close-btn"
-                  onClick={handleDismissUndoClick}
-                  title={t("clear_undo_title")}
+                  onClick={handleDismissUndoToast}
+                  title={t("undo_dismiss_title")}
                 >
                   ✕
                 </button>
@@ -5841,25 +6138,44 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
         >
           <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-message">
-              {t("Haqiqatan ham ushbu tarixni o'chirmoqchimisiz?")}
+              {canRestoreDeletedHistoryStats
+                ? t("history_delete_restore_prompt")
+                : t("Haqiqatan ham ushbu tarixni o'chirmoqchimisiz?")}
               <br />
               <small style={{ color: "rgba(204,194,255,0.6)" }}>
                 {t("Ushbu amalni bekor qilish imkoniyati bo'ladi.")}
               </small>
             </div>
-            <div className="confirm-buttons">
+            <div className={`confirm-buttons${canRestoreDeletedHistoryStats ? " history-delete-buttons" : ""}`}>
               <button
                 className="confirm-btn confirm-cancel"
                 onClick={() => setDeleteHistoryData(null)}
               >
                 {t("bekor_qilish_btn")}
               </button>
-              <button
-                className="confirm-btn confirm-logout"
-                onClick={confirmDeleteHistory}
-              >
-                {t("ochirish_btn")}
-              </button>
+              {canRestoreDeletedHistoryStats ? (
+                <>
+                  <button
+                    className="confirm-btn confirm-logout"
+                    onClick={() => confirmDeleteHistory(false)}
+                  >
+                    {t("history_delete_only")}
+                  </button>
+                  <button
+                    className="confirm-btn confirm-delete-restore"
+                    onClick={() => confirmDeleteHistory(true)}
+                  >
+                    {t("history_delete_restore")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="confirm-btn confirm-logout"
+                  onClick={() => confirmDeleteHistory(false)}
+                >
+                  {t("ochirish_btn")}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -6061,21 +6377,30 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                     + {t("balans")}
                   </button>
                 )}
-                {!isAssistant && undoHistory.length > 0 && (
-                  <div className="undo-group mobile-undo-group">
-                    <button className="undo-btn" onClick={handleUndoClick}>
+              </div>
+              {!isAssistant && (
+                <div className="filter-options undo-filter-options">
+                  <label>{t("undo_history_title") || t("undo_title")}</label>
+                  <div className="undo-group undo-filter-group">
+                    <button
+                      className="undo-btn"
+                      onClick={handleUndoClick}
+                      disabled={undoHistory.length === 0}
+                    >
                       ↩️ {t("undo_history_title") || t("undo_title")}
                     </button>
-                    <button
-                      className="undo-close-btn"
-                      onClick={handleDismissUndoClick}
-                      title={t("clear_undo_title")}
-                    >
-                      ✕
-                    </button>
+                    {undoHistory.length > 0 && (
+                      <button
+                        className="undo-close-btn"
+                        onClick={handleDismissUndoClick}
+                        title={t("clear_undo_title")}
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -6383,34 +6708,25 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                       <div
                         key={`${item.workerObjectId}-${item.id || item.date || "work"}-${item.historyIndex ?? index}`}
                         className="project-history-item"
-                        role={item.isCurrent ? undefined : "button"}
-                        tabIndex={item.isCurrent ? undefined : 0}
-                        aria-label={
-                          item.isCurrent ? undefined : t("completed_work_attach_files")
-                        }
-                        onClick={
-                          item.isCurrent
-                            ? undefined
-                            : (event) => {
-                                if (event.target.closest?.("button")) return;
-                                openCompletedWorkAttachments(
-                                  selectedWorker.id,
-                                  item,
-                                  item.historyIndex,
-                                  activeWorkerObjectId,
-                                );
-                              }
-                        }
-                        onKeyDown={
-                          item.isCurrent
-                            ? undefined
-                            : (event) =>
-                                handleCompletedWorkCardKeyDown(
-                                  event,
-                                  selectedWorker.id,
-                                  item,
-                                  activeWorkerObjectId,
-                                )
+                        role="button"
+                        tabIndex={0}
+                        aria-label={t("completed_work_attach_files")}
+                        onClick={(event) => {
+                          if (event.target.closest?.("button")) return;
+                          openCompletedWorkAttachments(
+                            selectedWorker.id,
+                            item,
+                            item.historyIndex,
+                            activeWorkerObjectId,
+                          );
+                        }}
+                        onKeyDown={(event) =>
+                          handleCompletedWorkCardKeyDown(
+                            event,
+                            selectedWorker.id,
+                            item,
+                            activeWorkerObjectId,
+                          )
                         }
                       >
                         <div className="history-main">
@@ -6422,7 +6738,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                             <span className="worker-object-name">{item.objectName}</span>
                           </div>
                           <div className="project-history-actions">
-                            {!item.isCurrent && !isAssistant && (
+                            {!isAssistant && (
                               <button
                                 type="button"
                                 className="work-attachment-button"
@@ -6449,6 +6765,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                                     selectedWorker.id,
                                     item.historyIndex,
                                     activeWorkerObjectId,
+                                    item,
                                   )
                                 }
                                 title={t("ochirish_btn")}
