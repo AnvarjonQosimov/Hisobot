@@ -676,6 +676,20 @@ const handleOpenDetail = (appearance = null) => {
   const selectedWorkDocumentAttachments = (selectedCompletedWork?.attachments || []).filter(
     (attachment) => !isWorkerMediaAttachment(attachment),
   );
+  const workerProjectHistory = [
+    ...(worker?.objectWorkHistory || []),
+    ...(worker?.history || []).filter(
+      (item) => item.type === "project_completed" || item.type === "archived",
+    ),
+  ].filter(
+    (item, index, items) =>
+      items.findIndex((candidate) =>
+        candidate.work === item.work &&
+        candidate.objectName === item.objectName &&
+        candidate.date === item.date &&
+        candidate.percent === item.percent,
+      ) === index,
+  );
 
   return (
     <div className="Hisobot WorkerDashboard">
@@ -957,6 +971,66 @@ const handleOpenDetail = (appearance = null) => {
                   );
                 });
               })()}
+
+              <div className="worker-dashboard-section-divider" aria-hidden="true" />
+              <section className="worker-dashboard-work-section">
+                <h2>{t("loyiha_tarixi")}</h2>
+                <div className="project-history-list">
+                  {workerProjectHistory.length === 0 ? (
+                    <p className="no-history">{t("tarix_mavjud_emas")}</p>
+                  ) : (
+                    workerProjectHistory.slice().reverse().map((item, index) => (
+                      <div
+                        key={`${item.objectName || "work"}-${item.date || "work"}-${item.id || index}`}
+                        className="project-history-item"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={t("completed_work_attach_files")}
+                        onClick={(event) => {
+                          if (event.target.closest?.("button")) return;
+                          openWorkerCompletedWork(item);
+                        }}
+                        onKeyDown={(event) => {
+                          if (
+                            event.target !== event.currentTarget ||
+                            (event.key !== "Enter" && event.key !== " ")
+                          ) {
+                            return;
+                          }
+                          event.preventDefault();
+                          openWorkerCompletedWork(item);
+                        }}
+                      >
+                        <div className="history-main">
+                          <div className="history-text">
+                            <strong>{item.work || t("noma'lum_ish")}</strong>
+                            <span>{item.percent || "100%"}</span>
+                            <span className="worker-object-name">
+                              {item.objectName || t("barcha_ishchilar")}
+                            </span>
+                          </div>
+                          <div className="project-history-actions">
+                            <button
+                              type="button"
+                              className="work-attachment-button"
+                              onClick={() => openWorkerCompletedWork(item, "upload")}
+                              title={t("completed_work_attach_files")}
+                              aria-label={t("completed_work_attach_files")}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                        {item.date && (
+                          <div className="history-details">
+                            <small>{item.date}</small>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
 
               {/* Circular stats below the card */}
               <div style={{ display: 'flex', gap: '20px', marginTop: '40px', flexWrap: 'wrap' }}>
@@ -1280,42 +1354,28 @@ const handleOpenDetail = (appearance = null) => {
           <div className="project-history-list">
 
             {(() => {
-              const projectHistory = [
-                ...(worker.objectWorkHistory || []),
-                ...(worker.history || []).filter(
-                  (item) => item.type === "project_completed" || item.type === "archived",
-                ),
-              ].filter(
-                (item, index, items) =>
-                  items.findIndex((candidate) =>
-                    candidate.work === item.work &&
-                    candidate.objectName === item.objectName &&
-                    candidate.date === item.date &&
-                    candidate.percent === item.percent,
-                  ) === index,
-              );
-
-              if (projectHistory.length === 0) {
+              if (workerProjectHistory.length === 0) {
                 return <p className="no-history">{t("tarix_mavjud_emas")}</p>;
               }
 
-              return projectHistory.slice().reverse().map((item, index) => (
+              return workerProjectHistory.slice().reverse().map((item, index) => (
                 <div
                   key={`${item.objectName || "work"}-${item.date || "work"}-${item.id || index}`}
                   className="project-history-item"
-                  role={item.isCurrent ? undefined : "button"}
-                  tabIndex={item.isCurrent ? undefined : 0}
-                  aria-label={item.isCurrent ? undefined : t("completed_work_attach_files")}
-                  onClick={
-                    item.isCurrent
-                      ? undefined
-                      : (event) => {
-                          if (event.target.closest?.("button")) return;
-                          openWorkerCompletedWork(item);
-                        }
-                  }
+                  role="button"
+                  tabIndex={0}
+                  aria-label={t("completed_work_attach_files")}
+                  onClick={(event) => {
+                    if (event.target.closest?.("button")) return;
+                    openWorkerCompletedWork(item);
+                  }}
                   onKeyDown={(event) => {
-                    if (item.isCurrent || (event.key !== "Enter" && event.key !== " ")) return;
+                    if (
+                      event.target !== event.currentTarget ||
+                      (event.key !== "Enter" && event.key !== " ")
+                    ) {
+                      return;
+                    }
                     event.preventDefault();
                     openWorkerCompletedWork(item);
                   }}
@@ -1328,22 +1388,20 @@ const handleOpenDetail = (appearance = null) => {
                         {item.objectName || t("barcha_ishchilar")}
                       </span>
                     </div>
-                    {!item.isCurrent && (
-                      <div className="project-history-actions">
-                        <button
-                          type="button"
-                          className="work-attachment-button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openWorkerCompletedWork(item, "upload");
-                          }}
-                          title={t("completed_work_attach_files")}
-                          aria-label={t("completed_work_attach_files")}
-                        >
-                          +
-                        </button>
-                      </div>
-                    )}
+                    <div className="project-history-actions">
+                      <button
+                        type="button"
+                        className="work-attachment-button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openWorkerCompletedWork(item, "upload");
+                        }}
+                        title={t("completed_work_attach_files")}
+                        aria-label={t("completed_work_attach_files")}
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                   {item.date && (
                     <div className="history-details">
