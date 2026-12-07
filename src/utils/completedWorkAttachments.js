@@ -228,7 +228,7 @@ export const getCompletedWorkAttachmentFile = async (localId, ownerUid) => {
   });
 };
 
-export const getCompletedWorkAttachmentUrl = async (attachment, ownerUid) => {
+export const getCompletedWorkAttachmentUrl = async (attachment, ownerUid, accessContext = {}) => {
   if (typeof attachment === "string" && /^https?:\/\//i.test(attachment)) {
     return attachment;
   }
@@ -245,10 +245,10 @@ export const getCompletedWorkAttachmentUrl = async (attachment, ownerUid) => {
         "Sign in to open this attachment.",
       );
     }
-    const apiBaseUrl = getApiBaseUrl();
+    getApiBaseUrl();
     const token = await getAuthToken(ownerUid);
     const response = await fetch(
-      createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, arguments[2]),
+      createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, accessContext),
       { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!response.ok) throw await getResponseError(response);
@@ -271,7 +271,7 @@ export const deleteCompletedWorkAttachment = async (
         "Sign in to remove this attachment.",
       );
     }
-    const apiBaseUrl = getApiBaseUrl();
+    getApiBaseUrl();
     const token = await getAuthToken(ownerUid);
     const response = await fetch(
       createAttachmentApiUrl(`/api/attachments/${encodeURIComponent(attachment.id)}`, accessContext),
