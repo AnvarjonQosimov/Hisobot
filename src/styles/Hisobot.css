@@ -763,19 +763,22 @@
     justify-content: center;
 }
 
-.val-group {
+.val-group,
+.val-group-procent {
     display: flex;
     flex-direction: column;
     gap: 4px;
 }
 
-.val-group p {
+.val-group p,
+.val-group-procent p {
     margin: 0;
     font-size: 0.8rem;
     color: rgb(146, 151, 223);
 }
 
-.val-group strong {
+.val-group strong,
+.val-group-procent strong {
     font-size: 1.05rem;
     margin-bottom: 2px;
 }
@@ -1956,6 +1959,11 @@
         gap: 20px;
     }
 
+    .Hisobot:not(.WorkerDashboard) .worker-values {
+        justify-content: flex-start;
+        gap: 20px clamp(28px, 7.5vw, 100px);
+    }
+
     .worker-actions {
         width: 100%;
         justify-content: flex-end;
@@ -1986,6 +1994,7 @@
         margin: 0 !important;
     }
 
+    .Hisobot:not(.WorkerDashboard) .worker-values,
     .worker-values {
         flex-direction: column;
         gap: 12px;
