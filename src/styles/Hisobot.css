@@ -3264,6 +3264,9 @@
 .completed-work-attachment-chips {
     display: flex;
     flex-wrap: wrap;
+    flex-shrink: 0;
+    max-height: 110px;
+    overflow-y: auto;
     gap: 8px;
     margin-top: 10px;
 }
@@ -3357,7 +3360,7 @@ button.completed-work-attachment-chip:hover {
     display: flex;
     flex-direction: column;
     width: min(100%, 660px);
-    max-height: min(86vh, 760px);
+    max-height: min(90vh, 820px);
     overflow: hidden;
     border: 1px solid rgba(161, 161, 241, 0.2);
     border-radius: 20px;
@@ -3502,12 +3505,30 @@ button.completed-work-attachment-chip:hover {
 .completed-work-attachment-body {
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    overflow: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 16px;
+    overflow: hidden;
     padding: 20px 24px;
 }
 
+.completed-work-attachment-section {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.completed-work-attachment-modal .worker-completed-work-media-grid {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 100%;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
 .completed-work-attachment-section h3 {
+    flex-shrink: 0;
     margin: 0;
     color: rgba(204, 194, 255, 0.85);
     font-size: 13px;
@@ -3521,7 +3542,8 @@ button.completed-work-attachment-chip:hover {
 }
 
 .completed-work-attachment-local-notice {
-    margin: -8px 0 0;
+    flex-shrink: 0;
+    margin: -4px 0 0;
     color: rgba(204, 194, 255, 0.55);
     font-size: 12px;
     line-height: 1.5;
@@ -3530,6 +3552,7 @@ button.completed-work-attachment-chip:hover {
 .completed-work-attachment-preview {
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
     gap: 12px;
     padding: 14px;
     border: 1px solid rgba(161, 161, 241, 0.18);
@@ -3687,6 +3710,7 @@ button.completed-work-attachment-chip:hover {
 
 .completed-work-attachment-picker {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 14px;
     padding: 16px;
@@ -3751,6 +3775,9 @@ button.completed-work-attachment-chip:hover {
 .completed-work-selected-files {
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
+    max-height: 110px;
+    overflow-y: auto;
     gap: 7px;
 }
 
