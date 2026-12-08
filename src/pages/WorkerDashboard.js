@@ -1442,13 +1442,13 @@ const handleOpenDetail = (appearance = null) => {
                       <small>{item.date}</small>
                     </div>
                   )}
-                  <CompletedWorkMediaGallery
+                  {/* <CompletedWorkMediaGallery
                     work={item}
                     ownerUid={auth.currentUser?.uid}
                     workerId={String(getStoredWorkerId())}
                     bossEmail={localStorage.getItem("bossEmail")?.toLowerCase() || ""}
                     compact
-                  />
+                  /> */}
                 </div>
               ));
             })()}
@@ -1769,7 +1769,9 @@ const handleOpenDetail = (appearance = null) => {
                   )}
                 </p>
 
-                {selectedAttachmentPreview && (
+                {selectedAttachmentPreview &&
+                  !selectedAttachmentPreview.attachment.type.startsWith("image/") &&
+                  !selectedAttachmentPreview.attachment.type.startsWith("video/") && (
                   <section className="completed-work-attachment-preview">
                     <div className="completed-work-attachment-preview-header">
                       <h3 title={selectedAttachmentPreview.attachment.name}>

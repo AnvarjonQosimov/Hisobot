@@ -6651,6 +6651,30 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   <div className="work-field">
                     <label>{t("qilayotganishi")}:</label>
                     {(() => {
+                      const currentWorkItems = getWorkerObjectWorkHistory(
+                        selectedWorker.id,
+                        activeWorkerObjectId,
+                      ).filter((item) => item.isCurrent);
+
+                      if (activeWorkerObjectId === null && currentWorkItems.length > 0) {
+                        return (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                            {currentWorkItems.map((item, idx) => (
+                              <div key={`${item.workerObjectId ?? "obj"}-${idx}`}>
+                                <span style={{ color: "#fff", fontWeight: "600" }}>
+                                  {item.work} ({item.percent || "0%"})
+                                </span>
+                                {item.objectName && (
+                                  <small style={{ display: 'block', fontWeight: '400', fontSize: '11px', color: 'rgba(146,151,223,0.85)', marginTop: '1px' }}>
+                                    {item.objectName}
+                                  </small>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      }
+
                       const objectWork = getWorkerObjectCurrentWork(selectedWorker.id);
                       const currentWork = selectedWorker.currentWork || objectWork?.work;
                       const objectName = objectWork?.objectName || getWorkerObjectName(selectedWorker.id);
@@ -6700,6 +6724,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                   selectedWorker.currentWork || currentWorkItems[0]?.work;
                 const detailMediaWork =
                   currentWorkItems.find((item) => item.work === displayedCurrentWork) ||
+                  currentWorkItems[0] ||
                   (activeWorkerObjectId === null && displayedCurrentWork
                     ? {
                         id: getCurrentWorkEntryId(
@@ -6715,6 +6740,7 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 return (
                   <CompletedWorkMediaGallery
                     work={detailMediaWork}
+                    works={activeWorkerObjectId === null ? currentWorkItems : undefined}
                     ownerUid={auth.currentUser?.uid}
                     workerId={selectedWorker.id}
                     bossEmail={username}
@@ -6739,10 +6765,14 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                           (item) =>
                             item.type === "project_completed" || item.type === "archived",
                         );
+                      /* const completedHistory = [
+                        ...rootHistory,
+                        ...getWorkerObjectWorkHistory(selectedWorker.id),
+                      ].filter((item) => !item.isCurrent); */
                       const completedHistory = [
                         ...rootHistory,
                         ...getWorkerObjectWorkHistory(selectedWorker.id),
-                      ].filter((item) => !item.isCurrent);
+                      ];
 
                       if (completedHistory.length === 0) {
                         return <p className="no-history">{t("tarix_mavjud_emas")}</p>;
@@ -6806,13 +6836,13 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                               <small>{item.date}</small>
                             </div>
                           )}
-                          <CompletedWorkMediaGallery
+                          {/* <CompletedWorkMediaGallery
                             work={item}
                             ownerUid={auth.currentUser?.uid}
                             workerId={selectedWorker.id}
                             bossEmail={username}
                             compact
-                          />
+                          /> */}
                         </div>
                       ));
                     }
@@ -6900,13 +6930,13 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                         <div className="history-details">
                           {item.date && <small>{item.date}</small>}
                         </div>
-                        <CompletedWorkMediaGallery
+                        {/* <CompletedWorkMediaGallery
                           work={item}
                           ownerUid={auth.currentUser?.uid}
                           workerId={selectedWorker.id}
                           bossEmail={username}
                           compact
-                        />
+                        /> */}
                       </div>
                     ));
                   })()}
@@ -7081,7 +7111,9 @@ if (saf && ["all", "oldest", "high"].includes(saf)) setActiveFilter(saf);
                 )}
               </p>
 
-              {selectedCompletedWorkAttachmentPreview && (
+              {selectedCompletedWorkAttachmentPreview &&
+                !selectedCompletedWorkAttachmentPreview.attachment.type?.startsWith("image/") &&
+                !selectedCompletedWorkAttachmentPreview.attachment.type?.startsWith("video/") && (
                 <section className="completed-work-attachment-preview">
                   <div className="completed-work-attachment-preview-header">
                     <h3 title={selectedCompletedWorkAttachmentPreview.attachment.name}>

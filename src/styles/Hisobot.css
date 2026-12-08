@@ -2423,6 +2423,9 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
     margin-top: 12px;
+    max-height: 565px;
+    overflow-y: auto;
+    padding-right: 4px;
 }
 
 .worker-completed-work-media-card {
@@ -2499,6 +2502,9 @@
     .worker-completed-work-media-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 9px;
+        max-height: 445px;
+        overflow-y: auto;
+        padding-right: 4px;
     }
 }
 
@@ -2519,6 +2525,9 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
+    max-height: 565px;
+    overflow-y: auto;
+    padding-right: 4px;
 }
 
 .completed-work-inline-media-card {
@@ -2577,6 +2586,9 @@
     .completed-work-inline-media-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
+        max-height: 445px;
+        overflow-y: auto;
+        padding-right: 4px;
     }
 }
 

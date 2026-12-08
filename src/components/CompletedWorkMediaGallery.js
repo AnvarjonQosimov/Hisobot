@@ -57,6 +57,7 @@ const getWorkEntryId = (work, workerId) => {
 
 export default function CompletedWorkMediaGallery({
   work,
+  works,
   ownerUid,
   workerId,
   bossEmail,
@@ -67,8 +68,19 @@ export default function CompletedWorkMediaGallery({
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [lightboxItem, setLightboxItem] = useState(null);
-  const attachments = Array.isArray(work?.attachments) ? work.attachments : EMPTY_ATTACHMENTS;
-  const entryId = getWorkEntryId(work, workerId);
+  const workList = Array.isArray(works) && works.length > 0
+    ? works.filter(Boolean)
+    : work
+      ? [work]
+      : EMPTY_ATTACHMENTS;
+  const worksSignature = JSON.stringify(
+    workList.map((item) => ({
+      id: getWorkEntryId(item, workerId),
+      work: item?.work || "",
+      date: item?.date || "",
+      attachments: Array.isArray(item?.attachments) ? item.attachments : EMPTY_ATTACHMENTS,
+    })),
+  );
 
   useEffect(() => {
     if (!lightboxItem) return undefined;
@@ -82,18 +94,25 @@ export default function CompletedWorkMediaGallery({
   useEffect(() => {
     let cancelled = false;
     const objectUrls = [];
+    const parsedWorks = JSON.parse(worksSignature);
 
     setMedia([]);
     setErrorMessage("");
-    const localMedia = attachments.filter(isMediaAttachment);
-    const hasWorkIdentity = Boolean(work?.work || work?.date || localMedia.length > 0);
+    const hasAnyWork = parsedWorks.some(
+      (item) =>
+        Boolean(item.work || item.date) ||
+        item.attachments.some(isMediaAttachment),
+    );
+    const hasLocalMedia = parsedWorks.some((item) =>
+      item.attachments.some(isMediaAttachment),
+    );
     if (
-      !hasWorkIdentity ||
+      !hasAnyWork ||
       !ownerUid ||
       workerId === undefined ||
       workerId === null ||
       !bossEmail ||
-      (!isAttachmentApiConfigured() && localMedia.length === 0)
+      (!isAttachmentApiConfigured() && !hasLocalMedia)
     ) {
       setLoading(false);
       return undefined;
@@ -102,45 +121,50 @@ export default function CompletedWorkMediaGallery({
     setLoading(true);
     const loadMedia = async () => {
       try {
-        let workAttachments = attachments;
-        if (isAttachmentApiConfigured()) {
-          const serverAttachments = await listCompletedWorkAttachments({
-            ownerUid,
-            workerId,
-            entryId,
-            bossEmail,
-          });
-          const attachmentsById = new Map(
-            attachments
-              .filter((attachment) => attachment?.id)
-              .map((attachment) => [attachment.id, attachment]),
-          );
-          serverAttachments.forEach((attachment) => {
-            attachmentsById.set(attachment.id, attachment);
-          });
-          workAttachments = [
-            ...attachments.filter((attachment) => !attachment?.id),
-            ...attachmentsById.values(),
-          ];
-        }
+        const allLoaded = [];
+        for (const item of parsedWorks) {
+          const itemEntryId = item.id;
+          let itemAttachments = item.attachments;
+          if (isAttachmentApiConfigured()) {
+            const serverAttachments = await listCompletedWorkAttachments({
+              ownerUid,
+              workerId,
+              entryId: itemEntryId,
+              bossEmail,
+            });
+            const attachmentsById = new Map(
+              itemAttachments
+                .filter((attachment) => attachment?.id)
+                .map((attachment) => [attachment.id, attachment]),
+            );
+            serverAttachments.forEach((attachment) => {
+              attachmentsById.set(attachment.id, attachment);
+            });
+            itemAttachments = [
+              ...itemAttachments.filter((attachment) => !attachment?.id),
+              ...attachmentsById.values(),
+            ];
+          }
 
-        const mediaAttachments = workAttachments.filter(isMediaAttachment);
-        const loadedMedia = await Promise.all(
-          mediaAttachments.map(async (attachment) => {
-            try {
-              const objectUrl = await getCompletedWorkAttachmentUrl(attachment, ownerUid, {
-                workerId,
-                entryId,
-                bossEmail,
-              });
-              objectUrls.push(objectUrl);
-              return { attachment, objectUrl };
-            } catch (error) {
-              console.error("Could not load inline work media:", error);
-              return { attachment, error: true };
-            }
-          }),
-        );
+          const mediaAttachments = itemAttachments.filter(isMediaAttachment);
+          const loadedForItem = await Promise.all(
+            mediaAttachments.map(async (attachment) => {
+              try {
+                const objectUrl = await getCompletedWorkAttachmentUrl(attachment, ownerUid, {
+                  workerId,
+                  entryId: itemEntryId,
+                  bossEmail,
+                });
+                objectUrls.push(objectUrl);
+                return { attachment, objectUrl };
+              } catch (error) {
+                console.error("Could not load inline work media:", error);
+                return { attachment, error: true };
+              }
+            }),
+          );
+          allLoaded.push(...loadedForItem);
+        }
 
         if (cancelled) {
           objectUrls.forEach((objectUrl) => {
@@ -148,7 +172,7 @@ export default function CompletedWorkMediaGallery({
           });
           return;
         }
-        setMedia(loadedMedia);
+        setMedia(allLoaded);
       } catch (error) {
         console.error("Could not list inline work media:", error);
         if (!cancelled) setErrorMessage(t("completed_work_attachment_load_failed"));
@@ -164,9 +188,9 @@ export default function CompletedWorkMediaGallery({
         if (objectUrl.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
       });
     };
-  }, [attachments, bossEmail, entryId, ownerUid, t, work?.date, work?.work, workerId]);
+  }, [bossEmail, ownerUid, t, workerId, worksSignature]);
 
-  if ((!work?.work && !work?.date && media.length === 0) || (!loading && !errorMessage && media.length === 0)) {
+  if (workList.length === 0 || (!loading && !errorMessage && media.length === 0)) {
     return null;
   }
 
